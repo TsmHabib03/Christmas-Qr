@@ -1,6 +1,8 @@
 ﻿# Christmas Wallet Gifts
 
-A Christmas adaptation of the original Sakura QR scene. Three interactive Three.js presents reveal local GCash, Maya, and MariBank payment images. There is no payment processing or external QR service.
+A Christmas adaptation of the original Sakura QR scene. Choose GCash, Maya, or MariBank to change the wrapping on one gift. Drag to rotate it, then tap the gift or press Enter or Space while focused to reveal the selected wallet's local payment image. There is no payment processing or external QR service.
+
+The [Grab3D Christmas Gift Box](https://grab3d.com/models/props/gift-box/) is licensed under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The bundled GLB retains the original body and lid pivots and uses 1024px PBR textures. Its custom vertex attribute `_GIFTREGION` masks paper in red and ribbon and bow in green. The upstream download lacks this attribute. Keep the prepared file when changing the wallet colors or logos.
 
 ## Run locally
 

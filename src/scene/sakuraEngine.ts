@@ -23,7 +23,13 @@ import {
 import { buildFallbackClayTree } from './fallbackTree';
 import { SakuraSound } from './sound';
 import { giftConfig } from '../config/giftConfig';
-import { buildGifts, type GiftObject } from './gifts';
+import {
+  applyWalletAppearance,
+  disposeGift,
+  loadGiftModel,
+  updateGiftAppearance,
+  type GiftObject,
+} from './gifts';
 
 // Ensure UTF-8 encoding support in qrcode-generator
 const qrAny = qrcode as unknown as {
@@ -135,6 +141,8 @@ const DARK_TILE = new THREE.Color('#bdb2ae');
 const SUN_ISO = new THREE.Vector3(5.5, 11, 6.5);
 const SUN_TOP = new THREE.Vector3(0.4, 14, 0.6);
 const ISO_POLAR = THREE.MathUtils.degToRad(ISO_POLAR_DEG);
+const LID_OPEN_MS = 450;
+const QR_REVEAL_MS = LID_OPEN_MS + 50;
 
 // Module-level scratch objects (zero per-frame GC allocation)
 const _mat4 = new THREE.Matrix4();
@@ -172,14 +180,14 @@ export class SakuraEngine {
   private readonly mountEl: HTMLElement;
   private readonly heroEl: HTMLElement;
   private readonly uiEl: HTMLElement;
+  private readonly greetingEl: HTMLElement | null;
   private readonly callbacks: SakuraEngineCallbacks;
   private readonly canvas: HTMLCanvasElement;
-  private gifts: GiftObject[] = [];
-  private selectedWallet = 0;
-  private hoveredWallet = -1;
+  private readonly wallets = giftConfig.wallets.filter(wallet => wallet.visible);
+  private gift: GiftObject | null = null;
+  private selectedWallet = -1;
   private qrLoadId = 0;
   private openingAt = -1;
-  private openingTimer: number | undefined;
   private qrSurface!: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private qrTexture!: THREE.CanvasTexture;
   private qrCanvas!: HTMLCanvasElement;
@@ -212,7 +220,8 @@ export class SakuraEngine {
   private readonly envTex: THREE.Texture;
 
   private readonly canopy = { y: TREE_H * 0.66, rx: 3, ry: 1.3, rz: 3 };
-  private readonly frame = { isoR: 30, topR: 30, isoTargetY: 2.75 };
+  // Center the shorter gift while leaving space for the lid to rise.
+  private readonly frame = { isoR: 30, topR: 30, isoTargetY: 1.65 };
 
   private readonly colorState = {
     index: 0,
@@ -286,6 +295,7 @@ export class SakuraEngine {
     this.mountEl = mountEl;
     this.heroEl = heroEl;
     this.uiEl = uiEl;
+    this.greetingEl = heroEl.querySelector<HTMLElement>('.gift-greeting');
     this.callbacks = callbacks;
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.isSoftwareGl = detectSoftwareGl();
@@ -301,10 +311,9 @@ export class SakuraEngine {
     // Canvas created inside isolated mount container
     this.canvas = document.createElement('canvas');
     this.canvas.tabIndex = 0;
-    this.canvas.setAttribute(
-      'aria-label',
-      'Three Christmas gifts. Choose a wallet using the controls or tap a gift.',
-    );
+    this.canvas.setAttribute('role', 'button');
+    this.canvas.setAttribute('aria-disabled', 'true');
+    this.canvas.setAttribute('aria-label', 'Christmas gift');
     this.mountEl.appendChild(this.canvas);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -443,6 +452,7 @@ export class SakuraEngine {
     // Event bindings
     this.resizeObserver = new ResizeObserver(() => this.layout());
     this.resizeObserver.observe(this.uiEl);
+    if (this.greetingEl) this.resizeObserver.observe(this.greetingEl);
     window.addEventListener('resize', this.handleResize);
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
@@ -454,7 +464,7 @@ export class SakuraEngine {
     this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored, false);
 
     this.layout();
-    this.loadGifts();
+    void this.loadGift();
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -581,8 +591,7 @@ export class SakuraEngine {
     this.treeProxy.add(crown, trunk);
   }
 
-  private loadGifts(): void {
-    this.gifts = buildGifts(this.treeGroup);
+  private async loadGift(): Promise<void> {
     // Small festive bulbs stay at the edge of the original tiled plinth.
     const bulbGeometry = new THREE.SphereGeometry(0.065, 10, 8);
     const bulbMaterials = ['#a9322a', '#d9ad59', '#275946'].map(color =>
@@ -611,16 +620,30 @@ export class SakuraEngine {
     this.qrSurface.renderOrder = 5;
     this.world.add(this.qrSurface);
     this.setWallet(0);
+    const gift = await loadGiftModel();
+    if (this.disposed) {
+      disposeGift(gift);
+      return;
+    }
+    this.gift = gift;
+    this.treeGroup.add(gift.group);
+    const wallet = this.wallets[this.selectedWallet];
+    if (wallet) {
+      applyWalletAppearance(gift, wallet, true);
+      this.canvas.removeAttribute('aria-disabled');
+    }
     this.markTreeReady();
   }
 
   public setWallet(index: number): void {
-    if (!this.gifts.length) return;
-    if (this.openingTimer !== undefined) window.clearTimeout(this.openingTimer);
-    this.openingTimer = undefined;
+    const wallet = this.wallets[index];
+    if (this.disposed || !wallet) return;
+    if (this.qrTarget === 1) this.setQr(false);
     this.openingAt = -1;
-    this.selectedWallet = Math.max(0, Math.min(this.gifts.length - 1, index));
-    const wallet = this.gifts[this.selectedWallet].wallet;
+    if (index === this.selectedWallet) return;
+    this.selectedWallet = index;
+    if (this.gift) applyWalletAppearance(this.gift, wallet, this.reducedMotion);
+    this.canvas.setAttribute('aria-label', `Open the ${wallet.name} gift to reveal its QR code`);
     this.callbacks.onWalletChange?.(this.selectedWallet);
     this.callbacks.onQrAvailability?.(false);
     const request = ++this.qrLoadId;
@@ -648,13 +671,11 @@ export class SakuraEngine {
   }
 
   public openWallet(index: number): void {
-    if (this.qrTarget === 1) return;
-    this.setWallet(index);
-    this.openingAt = performance.now();
-    this.openingTimer = window.setTimeout(() => {
-      this.openingTimer = undefined;
-      if (!this.disposed) this.setQr(true);
-    }, this.reducedMotion ? 0 : 500);
+    if (!this.gift || this.qrTarget === 1 || !this.wallets[index]) return;
+    if (index !== this.selectedWallet) this.setWallet(index);
+    if (this.openingAt >= 0) return;
+    if (this.reducedMotion || this.qrP > 0) this.setQr(true);
+    else this.openingAt = performance.now();
   }
 
   private loadTree(): void {
@@ -1125,8 +1146,10 @@ export class SakuraEngine {
     const heroRect = this.heroEl.getBoundingClientRect();
     const uiTop = uiRect.top - heroRect.top;
     const uiH = Math.max(0, h - uiTop + 10);
-    const topPad = Math.min(40, h * 0.04);
-    const avail = Math.max(200, h - uiH - topPad);
+    const topPad = this.greetingEl
+      ? this.greetingEl.getBoundingClientRect().bottom - heroRect.top + 10
+      : Math.min(40, h * 0.04);
+    const avail = Math.max(1, h - uiH - topPad);
 
     this.camera.setViewOffset(w, h, 0, (uiH - topPad) / 2, w, h);
     this.camera.updateProjectionMatrix();
@@ -1134,21 +1157,18 @@ export class SakuraEngine {
     const t = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const k = h / avail;
     const aspect = w / h;
-    this.frame.isoR = Math.max((4.9 * k) / t, 5.0 / (t * aspect));
+    this.frame.isoR = Math.max((5.1 * k) / t, 5.0 / (t * aspect));
     this.frame.topR = Math.max((PLINTH * 0.55 * k) / t, (PLINTH * 0.58) / (t * aspect));
   }
 
-  private hitTest(clientX: number, clientY: number): 'plinth' | number | null {
+  private hitTest(clientX: number, clientY: number): 'plinth' | 'gift' | null {
+    if (!this.gift || this.selectedWallet < 0) return null;
     const r = this.canvas.getBoundingClientRect();
     _ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(_ndc, this.camera);
     if (this.qrTarget === 1) return this.raycaster.intersectObject(this.plinthProxy, false).length ? 'plinth' : null;
-    const hits = this.raycaster.intersectObjects(this.gifts.map(g => g.group), true);
-    if (!hits.length) return null;
-    let object: THREE.Object3D | null = hits[0].object;
-    while (object && !object.userData.walletId) object = object.parent;
-    const index = this.gifts.findIndex(g => g.wallet.id === object?.userData.walletId);
-    return index < 0 ? null : index;
+    if (!this.treeGroup.visible) return null;
+    return this.raycaster.intersectObject(this.gift.group, true).length ? 'gift' : null;
   }
 
   private handleResize = (): void => {
@@ -1183,8 +1203,7 @@ export class SakuraEngine {
       if (now - this.lastHoverCheck < 30) return;
       this.lastHoverCheck = now;
       const hit = this.hitTest(e.clientX, e.clientY);
-      this.hoveredWallet = typeof hit === 'number' ? hit : -1;
-      this.hoverTarget = this.hoveredWallet >= 0 ? 1 : 0;
+      this.hoverTarget = hit === 'gift' && !this.reducedMotion ? 1 : 0;
       this.canvas.classList.toggle('is-pointer', hit !== null);
     }
   };
@@ -1194,9 +1213,8 @@ export class SakuraEngine {
     const wasTap = !this.down.drag && performance.now() - this.down.t < 550;
     this.canvas.classList.remove('is-grabbing');
     if (wasTap) {
-      const hit = this.hitTest(e.clientX, e.clientY);
       if (this.qrTarget === 1) this.setQr(false);
-      else if (typeof hit === 'number') this.openWallet(hit);
+      else if (this.hitTest(e.clientX, e.clientY) === 'gift') this.openWallet(this.selectedWallet);
     }
     this.down = null;
   };
@@ -1208,13 +1226,13 @@ export class SakuraEngine {
 
   private handlePointerLeave = (): void => {
     this.hoverTarget = 0;
-    this.hoveredWallet = -1;
+    this.canvas.classList.remove('is-pointer');
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      this.setQr(this.qrTarget === 0);
+      if (!e.repeat) this.toggleQr();
     }
   };
 
@@ -1232,12 +1250,18 @@ export class SakuraEngine {
   };
 
   public setQr(on: boolean): void {
+    if (!this.gift || this.selectedWallet < 0) return;
+    this.openingAt = -1;
     if ((this.qrTarget === 1) === on) return;
     this.qrTarget = on ? 1 : 0;
-    if (!on) this.openingAt = -1;
+    const name = this.wallets[this.selectedWallet].name;
+    this.canvas.setAttribute('aria-label', on ? `Back to the ${name} gift` : `Open the ${name} gift to reveal its QR code`);
     if (on) {
-      this.yawFrom = this.yaw;
-      this.yawTo = Math.round(this.yaw / (Math.PI * 2)) * Math.PI * 2;
+      this.hoverTarget = 0;
+      if (this.qrP === 0) {
+        this.yawFrom = this.yaw;
+        this.yawTo = Math.round(this.yaw / (Math.PI * 2)) * Math.PI * 2;
+      }
       this.yawVel = 0;
       if (!this.reducedMotion) for (let i = 0; i < 70; i++) this.spawnPetal(true);
     }
@@ -1246,7 +1270,8 @@ export class SakuraEngine {
   }
 
   public toggleQr(): void {
-    this.setQr(this.qrTarget === 0);
+    if (this.qrTarget === 1) this.setQr(false);
+    else this.openWallet(this.selectedWallet);
   }
 
   public setUrl(rawUrl: string, immediate = false): void {
@@ -1346,22 +1371,26 @@ export class SakuraEngine {
   private tick = (): void => {
     if (this.disposed || this.contextLost) return;
 
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const elapsed = this.clock.getDelta();
+    const dt = Math.min(elapsed, 0.05);
     const t = this.clock.elapsedTime;
     this.treeUniforms.uTime.value = t;
 
-    // QR transition
+    // Keep the lid and QR on one timeline. Switching wallets cancels the
+    // pending reveal by clearing openingAt, without a delayed callback.
+    const openingMs = this.openingAt < 0 ? 0 : performance.now() - this.openingAt;
+    if (openingMs >= QR_REVEAL_MS) this.setQr(true);
     const prevP = this.qrP;
-    const speed = this.reducedMotion ? 50 : 1 / 1.7;
+    const qrStep = this.reducedMotion ? 1 : elapsed / 1.7;
     this.qrP =
       this.qrTarget > this.qrP
-        ? Math.min(this.qrTarget, this.qrP + dt * speed)
-        : Math.max(this.qrTarget, this.qrP - dt * speed);
+        ? Math.min(this.qrTarget, this.qrP + qrStep)
+        : Math.max(this.qrTarget, this.qrP - qrStep);
     this.qrChanged = this.qrP !== prevP;
     this.qrEase = easeInOut(this.qrP);
 
-    // Yaw inertia in tree mode, smoothly aligned to upright for QR mode
-    if (this.qrTarget === 0 && this.qrP === 0) {
+    // Restore the exact drag angle on the final frame of the return.
+    if (this.qrTarget === 0 && prevP === 0) {
       if (!this.down) {
         this.yaw += this.yawVel * dt;
         this.yawVel *= Math.pow(0.04, dt);
@@ -1423,7 +1452,7 @@ export class SakuraEngine {
       }
     }
 
-    // Tree grow-in, hover micro-scale, bloom pulse, and fold away
+    // Keep the original grow-in, hover and fold around the gift's base.
     this.hover += (this.hoverTarget - this.hover) * (1 - Math.exp(-dt * 8));
     this.pulse *= Math.pow(0.02, dt);
     if (this.treeShownAt >= 0) {
@@ -1433,21 +1462,25 @@ export class SakuraEngine {
         0.0001,
         grow * fold * (1 + this.hover * 0.015 + Math.sin(this.pulse * Math.PI) * 0.035 * this.pulse),
       );
-      this.treeGroup.scale.set(s, s, s);
+      const anticipation = Math.sin(Math.PI * clamp01(openingMs / 190));
+      this.treeGroup.scale.set(s, s * (1 - 0.045 * anticipation), s);
       this.treeGroup.rotation.y = (1 - fold) * 1.4;
       this.treeGroup.visible = s > 0.001;
     } else {
       this.treeGroup.scale.setScalar(0.0001);
     }
 
-    for (let i = 0; i < this.gifts.length; i++) {
-      const gift = this.gifts[i];
-      const floating = this.reducedMotion ? 0 : Math.sin(t * 1.25 + i * 1.7) * 0.055;
-      gift.group.position.y = gift.baseY + floating + (i === this.hoveredWallet && this.qrTarget === 0 ? 0.10 : 0);
-      const opening = this.openingAt < 0 ? 0 : smooth((performance.now() - this.openingAt) / 450);
-      const opened = i === this.selectedWallet ? Math.max(opening, smooth(this.qrP / 0.45)) : 0;
-      gift.lid.position.y = (i === 1 ? 1.9 : 1.65) + opened * 0.65;
-      gift.lid.rotation.z = opened * (i === 1 ? 0.35 : -0.35);
+    const gift = this.gift;
+    if (gift) {
+      updateGiftAppearance(gift, elapsed);
+      const floating = this.reducedMotion ? 0 : Math.sin(t * 1.25) * 0.055;
+      gift.group.position.y = gift.baseY + floating + this.hover * 0.1;
+      // Animate in the original model's local units so the attached bow and
+      // lid ribbon move together. Lift first to clear the sides before tilting.
+      const lift = smooth((openingMs - 120) / (LID_OPEN_MS - 120));
+      const opened = this.qrTarget === 1 ? 1 : Math.max(lift, smooth(this.qrP / 0.26));
+      gift.lid.position.y = gift.lidRestY + opened * gift.lidLift;
+      gift.lid.rotation.z = gift.lidRestZ - smooth((opened - 0.35) / 0.65) * 0.29;
     }
     this.qrSurface.material.opacity = smooth((this.qrP - .48) / .38);
     this.qrSurface.visible = this.qrSurface.material.opacity > 0.005;
@@ -1463,7 +1496,6 @@ export class SakuraEngine {
     this.disposed = true;
     this.cancelScheduled();
     if (this.rebuildTimer !== undefined) window.clearTimeout(this.rebuildTimer);
-    if (this.openingTimer !== undefined) window.clearTimeout(this.openingTimer);
 
     this.resizeObserver.disconnect();
     window.removeEventListener('resize', this.handleResize);
@@ -1477,6 +1509,10 @@ export class SakuraEngine {
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.sound.dispose();
+    if (this.gift) {
+      disposeGift(this.gift);
+      this.gift = null;
+    }
 
     this.scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
