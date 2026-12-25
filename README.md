@@ -1,0 +1,42 @@
+﻿# Christmas Wallet Gifts
+
+A Christmas adaptation of the original Sakura QR scene. Three interactive Three.js presents reveal local GCash, Maya, and MariBank payment images. There is no payment processing or external QR service.
+
+## Run locally
+
+Use Node.js 20.19+ or 22.12+.
+
+```sh
+npm install
+npm run dev
+```
+
+For checks: `npm run lint` and `npm run build`.
+
+## Personalize
+
+Edit `src/config/giftConfig.ts` for the greeting, sender, recipient, message, wallet names, colors, logos, QR paths, and visibility. The wallet selection buttons and scene follow the visible wallets in this file. The logo artwork in `public/assets` came from the supplied files.
+
+## Add payment QR images
+
+Put your own original PNG images at:
+
+- `public/qr/gcash.png`
+- `public/qr/maya.png`
+- `public/qr/maribank.png`
+
+Without an image, the gift reveals a clearly labeled placeholder. Real images are displayed on the original plinth during the camera transition without generating a replacement QR. Test all three with the relevant wallet app on a real device before sharing. Anyone who can access a deployed site can see and download its public QR images.
+
+## Optional music
+
+Provide your own authorized audio file. If it already contains the desired first 17 seconds, place it at `public/audio/christmas-in-our-hearts.mp3`. To make a local 17-second copy of an authorized source with FFmpeg:
+
+```sh
+ffmpeg -i "path/to/your-authorized-source.mp3" -t 17 -vn "public/audio/christmas-in-our-hearts.mp3"
+```
+
+The sound button starts playback only after interaction. Web Audio loops from the beginning to the earlier of 17 seconds or the end of the supplied file. Volume is adjustable. No song is included; if the file is absent, the button displays a message. Do not publish an audio file unless you have the necessary rights to do so.
+
+## Deployment
+
+For Cloudflare Pages, connect a GitHub repository, use `npm run build` as the build command, and use `dist` as the output directory. Rebuild and redeploy whenever a QR or audio file changes. No backend or environment variables are needed for the gift experience.
