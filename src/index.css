@@ -220,6 +220,24 @@
   border-color: #caaa75;
 }
 
+.sakura-hint > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sakura-hint > span,
+  .gift-greeting span {
+    animation: reveal-label 260ms ease-out;
+  }
+}
+
+@keyframes reveal-label {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .sakura-hint svg {
   width: 20px;
   height: 20px;

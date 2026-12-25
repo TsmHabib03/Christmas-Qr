@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import qrcode from 'qrcode-generator';
+import { demoMatrix } from './qrMatrix';
 import {
-  DEFAULT_URL,
+  QR_INK,
   ISO_POLAR_DEG,
   ISO_YAW,
   PALETTES,
@@ -16,7 +16,6 @@ import {
   clamp01,
   easeInOut,
   easeOutBack,
-  normalizeUrl,
   rand,
   smooth,
 } from './palettes';
@@ -30,15 +29,6 @@ import {
   updateGiftAppearance,
   type GiftObject,
 } from './gifts';
-
-// Ensure UTF-8 encoding support in qrcode-generator
-const qrAny = qrcode as unknown as {
-  stringToBytes?: (s: string) => number[];
-  stringToBytesFuncs?: Record<string, (s: string) => number[]>;
-};
-if (qrAny.stringToBytesFuncs?.['UTF-8']) {
-  qrAny.stringToBytes = qrAny.stringToBytesFuncs['UTF-8'];
-}
 
 export interface SakuraEngineCallbacks {
   onProgress?: (percent: number) => void;
@@ -259,7 +249,6 @@ export class SakuraEngine {
     settled: false,
   };
 
-  private currentUrl = DEFAULT_URL;
   private treeShownAt = -1;
   private treeHasMap = false;
   private qrP = 0;
@@ -278,7 +267,6 @@ export class SakuraEngine {
   private autoBloomTimer = 0;
   private spawnAcc = 0;
   private petalCursor = 0;
-  private rebuildTimer: number | undefined;
   private down: { x: number; y: number; t: number; lastX: number; drag: boolean } | null = null;
   private frameId = 0;
   private isTimerId = false;
@@ -401,7 +389,7 @@ export class SakuraEngine {
     );
     this.qrBacking.rotation.x = -Math.PI / 2;
     this.qrBacking.position.y = 0.014;
-    this.qrBacking.receiveShadow = true;
+    this.qrBacking.receiveShadow = !giftConfig.demoQr;
 
     this.petalMat = this.createClay({
       color: 0xffffff,
@@ -591,7 +579,7 @@ export class SakuraEngine {
     this.treeProxy.add(crown, trunk);
   }
 
-  private async loadGift(): Promise<void> {
+  private prepareImageQr(): void {
     // Small festive bulbs stay at the edge of the original tiled plinth.
     const bulbGeometry = new THREE.SphereGeometry(0.065, 10, 8);
     const bulbMaterials = ['#a9322a', '#d9ad59', '#275946'].map(color =>
@@ -619,6 +607,10 @@ export class SakuraEngine {
     this.qrSurface.position.y = 0.065;
     this.qrSurface.renderOrder = 5;
     this.world.add(this.qrSurface);
+  }
+
+  private async loadGift(): Promise<void> {
+    if (!giftConfig.demoQr) this.prepareImageQr();
     this.setWallet(0);
     const gift = await loadGiftModel();
     if (this.disposed) {
@@ -638,13 +630,19 @@ export class SakuraEngine {
   public setWallet(index: number): void {
     const wallet = this.wallets[index];
     if (this.disposed || !wallet) return;
-    if (this.qrTarget === 1) this.setQr(false);
+    if (!giftConfig.demoQr && this.qrTarget === 1) this.setQr(false);
     this.openingAt = -1;
     if (index === this.selectedWallet) return;
     this.selectedWallet = index;
     if (this.gift) applyWalletAppearance(this.gift, wallet, this.reducedMotion);
-    this.canvas.setAttribute('aria-label', `Open the ${wallet.name} gift to reveal its QR code`);
+    this.updateCanvasLabel();
     this.callbacks.onWalletChange?.(this.selectedWallet);
+    if (giftConfig.demoQr) {
+      this.colorState.deepTarget.set(QR_INK[wallet.id]);
+      if (!this.gift || this.reducedMotion) this.colorState.deep.copy(this.colorState.deepTarget);
+      if (this.garden.group) this.buildGarden(false);
+      return;
+    }
     this.callbacks.onQrAvailability?.(false);
     const request = ++this.qrLoadId;
     const ctx = this.qrCanvas.getContext('2d');
@@ -758,14 +756,13 @@ export class SakuraEngine {
     this.callbacks.onProgress?.(100);
     this.callbacks.onReady?.();
     this.treeShownAt = this.clock.elapsedTime;
-    this.buildGarden(this.currentUrl, true);
+    this.buildGarden(true);
   }
 
-  private buildGarden(text: string, intro = false): void {
-    // Neutral tiles, never a generated or placeholder payment QR.
-    const q = { getModuleCount: () => 21, isDark: (_r: number, _c: number) => false };
-    void text;
-    const N = q.getModuleCount();
+  private buildGarden(intro: boolean): void {
+    const wallet = this.wallets[this.selectedWallet];
+    const q = giftConfig.demoQr && wallet ? demoMatrix(wallet.id) : null;
+    const N = q?.getModuleCount() ?? 21;
     const G = N + QUIET * 2;
     const tile = PLINTH / G;
 
@@ -806,7 +803,7 @@ export class SakuraEngine {
       for (let c = 0; c < G; c++) {
         const qr = r - QUIET;
         const qc = c - QUIET;
-        const dark = qr >= 0 && qr < N && qc >= 0 && qc < N && q.isDark(qr, qc);
+        const dark = qr >= 0 && qr < N && qc >= 0 && qc < N && !!q?.isDark(qr, qc);
         const [x, z] = toPos(r, c);
         const d = Math.hypot(x, z) / (half * 1.42);
         const y = -TILE_H / 2 + rand(-0.006, 0.006) - (dark ? 0.008 : 0);
@@ -817,12 +814,12 @@ export class SakuraEngine {
     }
     tiles.frustumCulled = false;
 
-    // Blossom blocks on dark modules
+    // A rounded clay block rises from each dark QR module.
     const blockGeo = new RoundedBoxGeometry(tile * 0.97, tile, tile * 0.97, 2, tile * 0.15);
     const blockInfo: BlockEntry[] = [];
     for (let r = 0; r < N; r++) {
       for (let c = 0; c < N; c++) {
-        if (!q.isDark(r, c)) continue;
+        if (!q?.isDark(r, c)) continue;
         const [x, z] = toPos(r + QUIET, c + QUIET);
         const d = Math.hypot(x, z) / (half * 1.1);
         const h = tile * (0.55 + 1.6 * Math.pow(clamp01(1 - d), 1.5) + rand(0, 0.45));
@@ -841,7 +838,7 @@ export class SakuraEngine {
     blocks.receiveShadow = true;
     blocks.frustumCulled = false;
 
-    // Pink grass tufts & tiny blossoms on the three finder patterns
+    // Evergreen sprigs and berries fold away before the three finder squares rise.
     const finders: Array<[number, number]> = [
       [3, 3],
       [3, N - 4],
@@ -850,8 +847,8 @@ export class SakuraEngine {
     const bladeGeo = new THREE.ConeGeometry(0.042, 1, 5, 1, false);
     bladeGeo.translate(0, 0.5, 0);
     const flowerGeo = new THREE.IcosahedronGeometry(0.045, 1);
-    const BLADES = 0;
-    const FLOWERS = 0;
+    const BLADES = q ? 120 : 0;
+    const FLOWERS = q ? 18 : 0;
     const tufts = new THREE.InstancedMesh(bladeGeo, this.bladeMat, finders.length * BLADES);
     const flowers = new THREE.InstancedMesh(
       flowerGeo,
@@ -885,7 +882,7 @@ export class SakuraEngine {
           z: cz + Math.sin(a) * rr,
           y: rand(0.18, 0.34),
           s: rand(0.7, 1.25),
-          mix: rand(0.55, 1),
+          mix: Math.random(),
           cx,
           cz,
           phase: rand(0, 6.28),
@@ -893,10 +890,10 @@ export class SakuraEngine {
       }
     }
 
-    // Fallen petals resting on the plinth
+    // Small flecks of snow between the tiles
     const decalGeo = new THREE.CircleGeometry(1, 9);
     decalGeo.rotateX(-Math.PI / 2);
-    const decalCount = 0;
+    const decalCount = q ? Math.round(G * G * 0.10) : 0;
     const decals = new THREE.InstancedMesh(decalGeo, this.decalMat, decalCount);
     decals.receiveShadow = true;
     for (let k = 0; k < decalCount; k++) {
@@ -929,7 +926,7 @@ export class SakuraEngine {
       flowerInfo,
       decals,
       tileSize: tile,
-      builtAt: performance.now() / 1000,
+      builtAt: performance.now() / 1000 - (this.reducedMotion ? 3 : 0),
       intro,
       settled: false,
     });
@@ -980,7 +977,9 @@ export class SakuraEngine {
           const k = clamp01((since - b.delay * 0.6) / 0.45);
           s *= 1 + Math.sin(k * Math.PI) * 0.35;
         }
-        const hy = Math.max(0.0001, b.h * s);
+        // Settle at a uniform elevation so perspective cannot skew a scanner's grid.
+        const height = THREE.MathUtils.lerp(b.h, this.garden.tileSize * 0.6, smooth((this.qrP - 0.8) / 0.2));
+        const hy = Math.max(0.0001, height * s);
         const xz =
           Math.max(0.0001, Math.min(1, 0.35 + 0.65 * s)) * (1 + 0.07 * this.qrEase);
         _mat4.compose(
@@ -1002,12 +1001,12 @@ export class SakuraEngine {
     const tuftScale = 1 - smooth(this.qrP / 0.35);
     const introK = this.garden.intro ? easeOutBack(clamp01((since - 0.7) / 0.8)) : 1;
     const ts = Math.max(0.0001, tuftScale * introK);
-    tufts.visible = ts > 0.002;
-    flowers.visible = ts > 0.002;
+    tufts.visible = tuftInfo.length > 0 && ts > 0.002;
+    flowers.visible = tufts.visible;
 
     if (tufts.visible) {
       const t = this.clock.elapsedTime;
-      const w = this.treeUniforms.uWind.value;
+      const w = this.reducedMotion ? 0 : this.treeUniforms.uWind.value;
       for (let i = 0; i < tuftInfo.length; i++) {
         const b = tuftInfo[i];
         const sway = Math.sin(t * 2.2 + b.phase) * 0.1 * w;
@@ -1020,15 +1019,13 @@ export class SakuraEngine {
         );
         tufts.setMatrixAt(i, _mat4);
         if (this.colorState.dirty || force) {
-          _col
-            .copy(this.colorState.deep)
-            .lerp(_col2.copy(this.colorState.tint), 0.25 + b.mix * 0.75);
+          _col.set('#124636').lerp(_col2.set('#73a882'), b.mix);
           tufts.setColorAt(i, _col);
         }
       }
       for (let i = 0; i < flowerInfo.length; i++) {
         const f = flowerInfo[i];
-        const bob = Math.sin(t * 2 + f.phase) * 0.012 * (0.5 + w);
+        const bob = this.reducedMotion ? 0 : Math.sin(t * 2 + f.phase) * 0.012 * (0.5 + w);
         _mat4.compose(
           _pos.set(f.cx + (f.x - f.cx) * ts, (f.y + bob) * ts, f.cz + (f.z - f.cz) * ts),
           _quat.identity(),
@@ -1036,7 +1033,7 @@ export class SakuraEngine {
         );
         flowers.setMatrixAt(i, _mat4);
         if (this.colorState.dirty || force) {
-          _col.copy(this.colorState.tint).lerp(_col2.set('#ffffff'), 1 - f.mix * 0.6);
+          _col.set(f.mix < 0.55 ? '#c63534' : f.mix < 0.8 ? '#f0b544' : '#fffaf0');
           flowers.setColorAt(i, _col);
         }
       }
@@ -1249,13 +1246,19 @@ export class SakuraEngine {
     this.scheduleTick();
   };
 
+  private updateCanvasLabel(): void {
+    const name = this.wallets[this.selectedWallet].name;
+    const action = giftConfig.demoQr ? 'see a demo QR' : 'reveal its QR code';
+    this.canvas.setAttribute('aria-label', this.qrTarget === 1
+      ? `Back to the ${name} gift` : `Open the ${name} gift to ${action}`);
+  }
+
   public setQr(on: boolean): void {
     if (!this.gift || this.selectedWallet < 0) return;
     this.openingAt = -1;
     if ((this.qrTarget === 1) === on) return;
     this.qrTarget = on ? 1 : 0;
-    const name = this.wallets[this.selectedWallet].name;
-    this.canvas.setAttribute('aria-label', on ? `Back to the ${name} gift` : `Open the ${name} gift to reveal its QR code`);
+    this.updateCanvasLabel();
     if (on) {
       this.hoverTarget = 0;
       if (this.qrP === 0) {
@@ -1272,19 +1275,6 @@ export class SakuraEngine {
   public toggleQr(): void {
     if (this.qrTarget === 1) this.setQr(false);
     else this.openWallet(this.selectedWallet);
-  }
-
-  public setUrl(rawUrl: string, immediate = false): void {
-    const next = normalizeUrl(rawUrl);
-    this.currentUrl = next;
-    if (this.rebuildTimer !== undefined) window.clearTimeout(this.rebuildTimer);
-    if (immediate) {
-      if (this.treeShownAt >= 0) this.buildGarden(next, false);
-    } else {
-      this.rebuildTimer = window.setTimeout(() => {
-        if (this.treeShownAt >= 0) this.buildGarden(this.currentUrl, false);
-      }, 380);
-    }
   }
 
   public setPalette(index: number, burst = true): void {
@@ -1422,7 +1412,7 @@ export class SakuraEngine {
       (windTarget - this.treeUniforms.uWind.value) * (1 - Math.exp(-dt * 1.5));
 
     // Smooth color transitions
-    const ck = 1 - Math.exp(-dt * 3.5);
+    const ck = this.reducedMotion ? 1 : 1 - Math.exp(-dt * 9);
     const before =
       this.colorState.tint.r +
       this.colorState.tint.g +
@@ -1442,7 +1432,7 @@ export class SakuraEngine {
 
     this.treeUniforms.uAmt.value = this.colorState.amt;
     this.petalMat.color.set('#fffaf0');
-    this.decalMat.color.copy(this.colorState.tint);
+    this.decalMat.color.set('#fffaf0');
 
     if (this.autoBloom) {
       this.autoBloomTimer += dt;
@@ -1482,8 +1472,10 @@ export class SakuraEngine {
       gift.lid.position.y = gift.lidRestY + opened * gift.lidLift;
       gift.lid.rotation.z = gift.lidRestZ - smooth((opened - 0.35) / 0.65) * 0.29;
     }
-    this.qrSurface.material.opacity = smooth((this.qrP - .48) / .38);
-    this.qrSurface.visible = this.qrSurface.material.opacity > 0.005;
+    if (this.qrSurface) {
+      this.qrSurface.material.opacity = smooth((this.qrP - .48) / .38);
+      this.qrSurface.visible = this.qrSurface.material.opacity > 0.005;
+    }
     if (this.garden.group) this.updateGarden(false);
     this.colorState.dirty = false;
     this.updatePetals(dt, t);
@@ -1495,7 +1487,6 @@ export class SakuraEngine {
   public dispose(): void {
     this.disposed = true;
     this.cancelScheduled();
-    if (this.rebuildTimer !== undefined) window.clearTimeout(this.rebuildTimer);
 
     this.resizeObserver.disconnect();
     window.removeEventListener('resize', this.handleResize);
@@ -1529,7 +1520,7 @@ export class SakuraEngine {
     });
 
     this.groundBlob.material.map?.dispose();
-    this.qrTexture.dispose();
+    this.qrTexture?.dispose();
     this.envTex.dispose();
     this.renderer.dispose();
     if (this.canvas.parentElement === this.mountEl) {

@@ -8,11 +8,9 @@ export interface Palette {
 export const TREE_URL =
   'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20261018_171945_1dc5b1e5-4084-4243-91fa-7685bc18c495.glb';
 
-export const DEFAULT_URL = 'https://yoursite.com';
-
 export const PLINTH = 7; // world size of the tiled plinth
 export const TILE_H = 0.34; // tile thickness
-export const QUIET = 2; // quiet-zone tiles around the QR
+export const QUIET = 4; // clear modules around the QR
 export const TREE_H = 7.2; // target tree height
 export const ISO_POLAR_DEG = 57;
 export const ISO_YAW = Math.PI * 0.75; // missing finder pattern hides behind the tree
@@ -49,8 +47,8 @@ export function easeOutBack(x: number): number {
   return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
 }
 
-export function normalizeUrl(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return DEFAULT_URL;
-  return trimmed;
-}
+export const QR_INK = {
+  gcash: '#123e91',
+  maya: '#103d30',
+  maribank: '#873807',
+};

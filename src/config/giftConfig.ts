@@ -10,6 +10,8 @@
 }
 
 export const giftConfig = {
+  // Demo mode encodes plain text only. Disable to use the supplied QR images.
+  demoQr: true,
   title: 'Merry Christmas!',
   subtitle: 'A little pamasko for you',
   sender: 'Someone who cares',

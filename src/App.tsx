@@ -42,11 +42,6 @@ export default function App() {
     return () => { window.clearTimeout(toastTimer.current); engine.dispose(); engineRef.current = null; };
   }, []);
 
-  const chooseWallet = (index: number) => {
-    if (isQr) engineRef.current?.setQr(false);
-    engineRef.current?.setWallet(index);
-  };
-
   const toggleSound = async () => {
     const engine = engineRef.current;
     if (!engine || soundPending) return;
@@ -66,7 +61,9 @@ export default function App() {
     <div className="gift-greeting">
       <p>{giftConfig.recipient ? `For ${giftConfig.recipient}` : 'A LITTLE SOMETHING FOR YOU'}</p>
       <h1>{giftConfig.title}</h1>
-      <span>{giftConfig.subtitle}</span>
+      <span key={isQr ? activeWallet?.id : 'greeting'}>
+        {isQr && giftConfig.demoQr ? `${activeWallet?.name} demo QR · No payment` : giftConfig.subtitle}
+      </span>
       <small>{giftConfig.message} — {giftConfig.sender}</small>
     </div>
     <div className={`sakura-loader${loaded ? ' is-done' : ''}`} role="status" aria-hidden={loaded}>
@@ -83,8 +80,10 @@ export default function App() {
         onClick={() => isQr ? engineRef.current?.setQr(false) : engineRef.current?.openWallet(selected)}
         disabled={!loaded || !activeWallet || contextLost}
       >
-        {isQr ? <ChevronLeft /> : <Gift />}
-        {isQr ? 'Back to the gift' : 'Tap the gift to reveal its QR'}
+        <span key={isQr ? 'back' : 'reveal'}>
+          {isQr ? <ChevronLeft /> : <Gift />}
+          {isQr ? 'Back to the gift' : giftConfig.demoQr ? 'Tap the gift to see a demo QR' : 'Tap the gift to reveal its QR'}
+        </span>
       </button>
       <div className="wallet-row" role="group" aria-label="Choose a wallet">
         {wallets.map((wallet, index) => (
@@ -93,7 +92,7 @@ export default function App() {
             type="button"
             className="wallet-option"
             aria-pressed={selected === index}
-            onClick={() => chooseWallet(index)}
+            onClick={() => engineRef.current?.setWallet(index)}
             disabled={!loaded || contextLost}
           >
             <img src={wallet.logoPath} alt="" />
@@ -103,7 +102,7 @@ export default function App() {
       </div>
       <div className="gift-meta">
         <span className="sr-only" role="status">
-          {isQr && `${activeWallet?.name} QR code${qrAvailable ? '' : ' coming soon'}`}
+          {isQr && `${activeWallet?.name} ${giftConfig.demoQr ? 'demo QR, no payment' : qrAvailable ? 'QR code' : 'QR code coming soon'}`}
         </span>
         <button
           type="button"
