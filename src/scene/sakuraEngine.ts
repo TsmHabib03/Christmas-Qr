@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { WinterScene } from './winterScene';
+import { paintForest, Snowfall } from './winterSky';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { demoMatrix } from './qrMatrix';
@@ -7,19 +8,15 @@ import {
   QR_INK,
   ISO_POLAR_DEG,
   ISO_YAW,
-  PALETTES,
   PLINTH,
   QUIET,
   TILE_H,
-  TREE_H,
-  TREE_URL,
   clamp01,
   easeInOut,
   easeOutBack,
   rand,
   smooth,
 } from './palettes';
-import { buildFallbackClayTree } from './fallbackTree';
 import { SakuraSound } from './sound';
 import { giftConfig } from '../config/giftConfig';
 import {
@@ -34,7 +31,6 @@ export interface SakuraEngineCallbacks {
   onProgress?: (percent: number) => void;
   onReady?: () => void;
   onQrChange?: (isQr: boolean) => void;
-  onPaletteChange?: (index: number) => void;
   onContextLost?: (lost: boolean) => void;
   onWalletChange?: (index: number) => void;
   onQrAvailability?: (available: boolean) => void;
@@ -59,51 +55,12 @@ interface BlockEntry {
   shade: number;
 }
 
-interface TuftEntry {
-  x: number;
-  z: number;
-  h: number;
-  a: number;
-  lean: number;
-  mix: number;
-  phase: number;
-  cx: number;
-  cz: number;
-}
-
-interface FlowerEntry {
-  x: number;
-  z: number;
-  y: number;
-  s: number;
-  mix: number;
-  cx: number;
-  cz: number;
-  phase: number;
-}
-
-interface PetalParticle {
-  state: 0 | 1 | 2;
-  p: THREE.Vector3;
-  v: THREE.Vector3;
-  r: THREE.Euler;
-  spin: THREE.Vector3;
-  t: number;
-  s: number;
-  phase: number;
-}
-
 interface GardenState {
   group: THREE.Group | null;
   tiles: THREE.InstancedMesh | null;
   tileInfo: TileEntry[];
   blocks: THREE.InstancedMesh | null;
   blockInfo: BlockEntry[];
-  tufts: THREE.InstancedMesh | null;
-  tuftInfo: TuftEntry[];
-  flowers: THREE.InstancedMesh | null;
-  flowerInfo: FlowerEntry[];
-  decals: THREE.InstancedMesh | null;
   tileSize: number;
   builtAt: number;
   intro: boolean;
@@ -125,52 +82,65 @@ function detectSoftwareGl(): boolean {
   }
 }
 
-const LIGHT_TILE = new THREE.Color('#e9e2df');
-const LIGHT_TILE_QR = new THREE.Color('#f8f4f2');
-const DARK_TILE = new THREE.Color('#bdb2ae');
-const SUN_ISO = new THREE.Vector3(5.5, 11, 6.5);
+const LIGHT_TILE = new THREE.Color('#cbeaff');
+const LIGHT_TILE_QR = new THREE.Color('#ffffff');
+const DARK_TILE = new THREE.Color('#91b9e4');
+const SUN_ISO = new THREE.Vector3(-4, 10, 6);
 const SUN_TOP = new THREE.Vector3(0.4, 14, 0.6);
 const ISO_POLAR = THREE.MathUtils.degToRad(ISO_POLAR_DEG);
+
+function createSnowPadTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#f5fbff';
+  ctx.fillRect(0, 0, 512, 512);
+  // Keep the center clear for the QR. Snow crystals decorate the exposed rim.
+  ctx.strokeStyle = '#b9d9f2';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  for (const [x, y, size] of [
+    [30, 30, 13], [256, 22, 12], [482, 32, 13], [25, 256, 12],
+    [487, 256, 12], [30, 482, 13], [256, 490, 12], [482, 480, 13],
+  ]) {
+    ctx.save();
+    ctx.translate(x, y);
+    for (let arm = 0; arm < 6; arm++) {
+      ctx.rotate(Math.PI / 3);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -size);
+      ctx.moveTo(0, -size * .55);
+      ctx.lineTo(-size * .25, -size * .78);
+      ctx.moveTo(0, -size * .55);
+      ctx.lineTo(size * .25, -size * .78);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
 const LID_OPEN_MS = 450;
 const QR_REVEAL_MS = LID_OPEN_MS + 50;
 
 // Module-level scratch objects (zero per-frame GC allocation)
 const _mat4 = new THREE.Matrix4();
 const _quat = new THREE.Quaternion();
-const _euler = new THREE.Euler();
 const _pos = new THREE.Vector3();
 const _scale = new THREE.Vector3();
 const _col = new THREE.Color();
-const _col2 = new THREE.Color();
 const _camTarget = new THREE.Vector3();
-const _dir = new THREE.Vector3();
 const _ndc = new THREE.Vector2();
-
-function makePetalGeometry(): THREE.BufferGeometry {
-  const s = new THREE.Shape();
-  s.moveTo(0, 0);
-  s.bezierCurveTo(0.05, 0.02, 0.06, 0.07, 0.025, 0.1);
-  s.lineTo(0, 0.088);
-  s.lineTo(-0.025, 0.1);
-  s.bezierCurveTo(-0.06, 0.07, -0.05, 0.02, 0, 0);
-  const g = new THREE.ShapeGeometry(s, 6);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i);
-    const y = p.getY(i);
-    p.setZ(i, x * x * 9 + (y - 0.05) * (y - 0.05) * 3);
-  }
-  g.translate(0, -0.05, 0);
-  g.scale(1.25, 1.25, 1.25);
-  g.computeVertexNormals();
-  return g;
-}
 
 export class SakuraEngine {
   private readonly mountEl: HTMLElement;
   private readonly heroEl: HTMLElement;
   private readonly uiEl: HTMLElement;
-  private readonly greetingEl: HTMLElement | null;
+  private readonly forest = document.createElement('canvas');
+  private readonly winter = new WinterScene();
+  private readonly snow = new Snowfall();
   private readonly callbacks: SakuraEngineCallbacks;
   private readonly canvas: HTMLCanvasElement;
   private readonly wallets = giftConfig.wallets.filter(wallet => wallet.visible);
@@ -186,50 +156,26 @@ export class SakuraEngine {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly sun: THREE.DirectionalLight;
   private readonly world: THREE.Group;
-  private readonly treeGroup: THREE.Group;
-  private readonly treeProxy: THREE.Group;
+  private readonly giftGroup: THREE.Group;
   private readonly plinthProxy: THREE.Mesh;
   private readonly groundBlob: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private readonly qrBacking: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
   private readonly qrBackingMat: THREE.MeshStandardMaterial;
   private readonly tileMat: THREE.MeshPhysicalMaterial;
   private readonly blockMat: THREE.MeshPhysicalMaterial;
-  private readonly bladeMat: THREE.MeshPhysicalMaterial;
-  private readonly flowerMat: THREE.MeshPhysicalMaterial;
-  private readonly decalMat: THREE.MeshStandardMaterial;
-  private readonly petalMat: THREE.MeshPhysicalMaterial;
-  private readonly petals: THREE.InstancedMesh;
-  private readonly petalParticles: PetalParticle[];
-  private readonly petalCount: number;
   private readonly raycaster = new THREE.Raycaster();
-  private readonly clock = new THREE.Clock();
+  private readonly clock = new THREE.Timer();
   private readonly sound = new SakuraSound();
   private readonly isSoftwareGl: boolean;
   private readonly reducedMotion: boolean;
   private readonly resizeObserver: ResizeObserver;
   private readonly envTex: THREE.Texture;
 
-  private readonly canopy = { y: TREE_H * 0.66, rx: 3, ry: 1.3, rz: 3 };
-  // Center the shorter gift while leaving space for the lid to rise.
-  private readonly frame = { isoR: 30, topR: 30, isoTargetY: 1.65 };
-
+  private readonly frame = { isoR: 30, topR: 30, isoTargetY: .8 };
   private readonly colorState = {
-    index: 0,
-    tint: new THREE.Color(PALETTES[0].tint),
-    deep: new THREE.Color(PALETTES[0].deep),
-    tintTarget: new THREE.Color(PALETTES[0].tint),
-    deepTarget: new THREE.Color(PALETTES[0].deep),
-    amt: 0,
-    amtTarget: 0,
+    deep: new THREE.Color(),
+    deepTarget: new THREE.Color(),
     dirty: true,
-  };
-
-  private readonly treeUniforms: {
-    uTint: { value: THREE.Color };
-    uAmt: { value: number };
-    uTime: { value: number };
-    uWind: { value: number };
-    uH: { value: number };
   };
 
   private readonly garden: GardenState = {
@@ -238,19 +184,13 @@ export class SakuraEngine {
     tileInfo: [],
     blocks: null,
     blockInfo: [],
-    tufts: null,
-    tuftInfo: [],
-    flowers: null,
-    flowerInfo: [],
-    decals: null,
     tileSize: 0,
     builtAt: 0,
     intro: true,
     settled: false,
   };
 
-  private treeShownAt = -1;
-  private treeHasMap = false;
+  private giftShownAt = -1;
   private qrP = 0;
   private qrTarget = 0;
   private qrEase = 0;
@@ -261,12 +201,6 @@ export class SakuraEngine {
   private yawTo = 0;
   private hover = 0;
   private hoverTarget = 0;
-  private pulse = 0;
-  private breeze = false;
-  private autoBloom = false;
-  private autoBloomTimer = 0;
-  private spawnAcc = 0;
-  private petalCursor = 0;
   private down: { x: number; y: number; t: number; lastX: number; drag: boolean } | null = null;
   private frameId = 0;
   private isTimerId = false;
@@ -283,18 +217,13 @@ export class SakuraEngine {
     this.mountEl = mountEl;
     this.heroEl = heroEl;
     this.uiEl = uiEl;
-    this.greetingEl = heroEl.querySelector<HTMLElement>('.gift-greeting');
+    this.forest.className = 'winter-forest';
+    this.forest.setAttribute('aria-hidden', 'true');
+    this.mountEl.appendChild(this.forest);
     this.callbacks = callbacks;
+    this.clock.connect(document);
     this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.isSoftwareGl = detectSoftwareGl();
-
-    this.treeUniforms = {
-      uTint: { value: this.colorState.tint },
-      uAmt: { value: 0 },
-      uTime: { value: 0 },
-      uWind: { value: 0.35 },
-      uH: { value: TREE_H },
-    };
 
     // Canvas created inside isolated mount container
     this.canvas = document.createElement('canvas');
@@ -317,7 +246,7 @@ export class SakuraEngine {
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene = new THREE.Scene();
 
@@ -331,10 +260,10 @@ export class SakuraEngine {
     // Keep screen orientation stable all the way into the top-down QR view
     this.camera.up.set(0, 0, -1);
 
-    const hemi = new THREE.HemisphereLight(0xfff6f2, 0xe8cdc7, 1.25);
+    const hemi = new THREE.HemisphereLight(0xbadaff, 0x7090cf, 1.15);
     this.scene.add(hemi);
 
-    this.sun = new THREE.DirectionalLight(0xfff0e9, 2.3);
+    this.sun = new THREE.DirectionalLight(0xfff2db, 1.68);
     this.sun.position.copy(SUN_ISO);
     this.sun.castShadow = !this.isSoftwareGl;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -350,12 +279,13 @@ export class SakuraEngine {
     this.sun.shadow.normalBias = 0.025;
     this.scene.add(this.sun);
 
-    const fill = new THREE.DirectionalLight(0xffe2e8, 0.55);
-    fill.position.set(-7, 4, -3);
+    const fill = new THREE.DirectionalLight(0x94c7ff, 1.65);
+    fill.position.set(3, 4, -6);
     this.scene.add(fill);
 
     this.world = new THREE.Group();
-    this.scene.add(this.world);
+    this.world.add(this.winter.group);
+    this.scene.add(this.world, this.snow.points);
 
     // Soft radial contact shadow under the plinth
     this.groundBlob = this.createGroundShadow();
@@ -363,19 +293,9 @@ export class SakuraEngine {
     // Shared clay materials
     this.tileMat = this.createClay({ color: 0xffffff, roughness: 0.9, sheen: 0.2 });
     this.blockMat = this.createClay({ color: 0xffffff, roughness: 0.85, sheen: 0.15 });
-    this.bladeMat = this.createClay({ color: 0xffffff, roughness: 0.75 });
-    this.flowerMat = this.createClay({ color: 0xffffff, roughness: 0.7 });
-    this.decalMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.85,
-      transparent: true,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
     this.qrBackingMat = new THREE.MeshStandardMaterial({
-      color: 0xf7f2f0,
+      color: 0xffffff,
+      map: createSnowPadTexture(),
       roughness: 0.95,
       transparent: true,
       opacity: 0,
@@ -391,19 +311,10 @@ export class SakuraEngine {
     this.qrBacking.position.y = 0.014;
     this.qrBacking.receiveShadow = !giftConfig.demoQr;
 
-    this.petalMat = this.createClay({
-      color: 0xffffff,
-      roughness: 0.7,
-      side: THREE.DoubleSide,
-      transparent: true,
-      sheen: 0.6,
-    });
-
-    // Tree group + invisible raycast proxy
-    this.treeGroup = new THREE.Group();
-    this.world.add(this.treeGroup);
-    this.treeProxy = new THREE.Group();
-    this.treeGroup.add(this.treeProxy);
+    this.giftGroup = new THREE.Group();
+    this.world.add(this.giftGroup);
+    // Leave room in front for the snowman.
+    this.giftGroup.position.set(.34, .1, .34);
 
     this.plinthProxy = new THREE.Mesh(
       new THREE.BoxGeometry(PLINTH, 1.4, PLINTH),
@@ -412,35 +323,9 @@ export class SakuraEngine {
     this.plinthProxy.position.y = 0.2;
     this.world.add(this.plinthProxy);
 
-    // Falling 3D curved petals
-    this.petalCount = this.reducedMotion ? 60 : 180;
-    this.petals = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.08, 0), this.petalMat, this.petalCount);
-    this.petals.castShadow = !this.isSoftwareGl;
-    this.petals.frustumCulled = false;
-    this.world.add(this.petals);
-
-    this.petalParticles = Array.from({ length: this.petalCount }, () => ({
-      state: 0,
-      p: new THREE.Vector3(),
-      v: new THREE.Vector3(),
-      r: new THREE.Euler(),
-      spin: new THREE.Vector3(),
-      t: 0,
-      s: 1,
-      phase: 0,
-    }));
-
-    for (let i = 0; i < this.petalCount; i++) {
-      this.petals.setMatrixAt(i, _mat4.makeScale(0, 0, 0));
-      this.petals.setColorAt(i, _col.setHSL(0, 0, rand(0.82, 1)));
-    }
-    this.petals.instanceMatrix.needsUpdate = true;
-    if (this.petals.instanceColor) this.petals.instanceColor.needsUpdate = true;
-
     // Event bindings
     this.resizeObserver = new ResizeObserver(() => this.layout());
     this.resizeObserver.observe(this.uiEl);
-    if (this.greetingEl) this.resizeObserver.observe(this.greetingEl);
     window.addEventListener('resize', this.handleResize);
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
@@ -481,9 +366,9 @@ export class SakuraEngine {
     const g = c.getContext('2d');
     if (g) {
       const grd = g.createRadialGradient(128, 128, 10, 128, 128, 128);
-      grd.addColorStop(0, 'rgba(140,80,85,0.42)');
-      grd.addColorStop(0.45, 'rgba(140,80,85,0.16)');
-      grd.addColorStop(1, 'rgba(140,80,85,0)');
+      grd.addColorStop(0, 'rgba(4,22,65,0.42)');
+      grd.addColorStop(0.45, 'rgba(4,22,65,0.16)');
+      grd.addColorStop(1, 'rgba(4,22,65,0)');
       g.fillStyle = grd;
       g.fillRect(0, 0, 256, 256);
     }
@@ -499,99 +384,10 @@ export class SakuraEngine {
     blob.position.y = -TILE_H - 0.02;
     this.world.add(blob);
 
-    const catcher = new THREE.Mesh(
-      new THREE.PlaneGeometry(60, 60),
-      new THREE.ShadowMaterial({ color: 0x8a4f55, opacity: 0.12 }),
-    );
-    catcher.rotation.x = -Math.PI / 2;
-    catcher.position.y = -TILE_H - 0.015;
-    catcher.receiveShadow = true;
-    this.world.add(catcher);
-
     return blob;
   }
 
-  private patchTreeMaterial = (mat: THREE.MeshPhysicalMaterial): void => {
-    const uniforms = this.treeUniforms;
-    mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, uniforms);
-      sh.vertexShader = sh.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          uniform float uTime; uniform float uWind; uniform float uH;`,
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-          float hN = clamp(transformed.y / uH, 0.0, 1.0);
-          float bend = hN * hN;
-          float sw = sin(uTime*1.25 + transformed.x*0.3) * 0.6 + sin(uTime*2.05 + transformed.z*0.45) * 0.4;
-          transformed.x += sw * bend * uWind * 0.13;
-          transformed.z += cos(uTime*1.05 + transformed.x*0.35) * bend * uWind * 0.08;
-          float flutter = smoothstep(0.42, 0.8, hN);
-          transformed += normal * sin(uTime*4.2 + position.x*7.0 + position.z*6.0) * 0.018 * flutter * uWind;`,
-        );
-
-      sh.fragmentShader = sh.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          uniform vec3 uTint; uniform float uAmt;
-          vec3 sakuraHSV(vec3 c){
-            vec4 K = vec4(0.0, -1.0/3.0, 2.0/3.0, -1.0);
-            vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
-            vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
-            float d = q.x - min(q.w, q.y);
-            return vec3(abs(q.z + (q.w - q.y) / (6.0*d + 1e-10)), d / (q.x + 1e-10), q.x);
-          }`,
-        )
-        .replace(
-          '#include <color_fragment>',
-          `#include <color_fragment>
-          {
-            vec3 lin = diffuseColor.rgb;
-            vec3 s = pow(max(lin, vec3(0.0)), vec3(1.0/2.2));
-            vec3 hsv = sakuraHSV(s);
-            float pinkHue = clamp(smoothstep(0.80, 0.90, hsv.x) + (1.0 - smoothstep(0.0, 0.03, hsv.x)), 0.0, 1.0);
-            float pinkM  = pinkHue * smoothstep(0.42, 0.6, hsv.z);
-            float whiteM = (1.0 - smoothstep(0.10, 0.22, hsv.y)) * smoothstep(0.55, 0.75, hsv.z);
-            float m = max(pinkM, whiteM);
-            float lum = dot(s, vec3(0.299, 0.587, 0.114));
-            float whiteness = 1.0 - smoothstep(0.06, 0.32, hsv.y);
-            vec3 tintS = pow(uTint, vec3(1.0/2.2));
-            vec3 rec = mix(tintS, vec3(1.0), whiteness * 0.7) * (lum / 0.8);
-            rec = pow(clamp(rec, 0.0, 1.0), vec3(2.2));
-            diffuseColor.rgb = mix(lin, rec, m * uAmt);
-          }`,
-        );
-    };
-    mat.customProgramCacheKey = () => 'sakura-tree-v2';
-  };
-
-  private addTreeProxy(w: number, d: number): void {
-    const inv = new THREE.MeshBasicMaterial({ visible: false });
-    const crown = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), inv);
-    crown.scale.set(w * 0.47, TREE_H * 0.3, d * 0.47);
-    crown.position.y = this.canopy.y;
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.8, TREE_H * 0.6, 10), inv);
-    trunk.position.y = TREE_H * 0.3;
-    this.treeProxy.add(crown, trunk);
-  }
-
   private prepareImageQr(): void {
-    // Small festive bulbs stay at the edge of the original tiled plinth.
-    const bulbGeometry = new THREE.SphereGeometry(0.065, 10, 8);
-    const bulbMaterials = ['#a9322a', '#d9ad59', '#275946'].map(color =>
-      new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.25, roughness: 0.4 }));
-    for (let i = 0; i < 28; i++) {
-      const side = Math.floor(i / 7), along = -2.75 + (i % 7) * (5.5 / 6);
-      const bulb = new THREE.Mesh(bulbGeometry, bulbMaterials[i % bulbMaterials.length]);
-      const edge = 3.18;
-      bulb.position.set(side === 0 ? along : side === 1 ? edge : side === 2 ? -along : -edge,
-        0.12, side === 0 ? -edge : side === 1 ? along : side === 2 ? edge : -along);
-      this.world.add(bulb);
-    }
     this.qrCanvas = document.createElement('canvas');
     this.qrCanvas.width = 1024;
     this.qrCanvas.height = 1024;
@@ -618,13 +414,13 @@ export class SakuraEngine {
       return;
     }
     this.gift = gift;
-    this.treeGroup.add(gift.group);
+    this.giftGroup.add(gift.group);
     const wallet = this.wallets[this.selectedWallet];
     if (wallet) {
       applyWalletAppearance(gift, wallet, true);
       this.canvas.removeAttribute('aria-disabled');
     }
-    this.markTreeReady();
+    this.markGiftReady();
   }
 
   public setWallet(index: number): void {
@@ -676,86 +472,10 @@ export class SakuraEngine {
     else this.openingAt = performance.now();
   }
 
-  private loadTree(): void {
-    const loader = new GLTFLoader();
-    loader.load(
-      TREE_URL,
-      (gltf) => {
-        if (this.disposed) return;
-        const root = gltf.scene;
-        root.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(root);
-        const size = box.getSize(new THREE.Vector3());
-        const center = box.getCenter(new THREE.Vector3());
-        const scaleFactor = TREE_H / (size.y || 1);
-        const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-
-        root.traverse((o) => {
-          if (!(o as THREE.Mesh).isMesh) return;
-          const m = o as THREE.Mesh;
-          const g = m.geometry.clone();
-          g.applyMatrix4(m.matrixWorld);
-          g.translate(-center.x, -box.min.y, -center.z);
-          g.scale(scaleFactor, scaleFactor, scaleFactor);
-          if (!g.attributes.normal) g.computeVertexNormals();
-          const src = m.material as THREE.MeshStandardMaterial;
-          const mat = this.createClay({
-            map: src.map || null,
-            normalMap: src.normalMap || null,
-            color: src.color ? src.color.clone() : new THREE.Color(0xffffff),
-            roughness: 0.8,
-            sheen: 0.45,
-            side: THREE.FrontSide,
-          });
-          if (mat.map) {
-            mat.map.colorSpace = THREE.SRGBColorSpace;
-            mat.map.anisotropy = Math.min(4, maxAniso);
-            this.treeHasMap = true;
-          }
-          this.patchTreeMaterial(mat);
-          const mesh = new THREE.Mesh(g, mat);
-          mesh.castShadow = !this.isSoftwareGl;
-          mesh.receiveShadow = true;
-          this.treeGroup.add(mesh);
-        });
-
-        const w = size.x * scaleFactor;
-        const d = size.z * scaleFactor;
-        this.canopy.y = TREE_H * 0.68;
-        this.canopy.rx = w * 0.4;
-        this.canopy.rz = d * 0.4;
-        this.canopy.ry = TREE_H * 0.22;
-        this.addTreeProxy(w, d);
-        this.markTreeReady();
-      },
-      (ev) => {
-        if (this.disposed) return;
-        if (ev.total > 0) {
-          this.callbacks.onProgress?.(Math.round((ev.loaded / ev.total) * 92));
-        }
-      },
-      () => {
-        if (this.disposed) return;
-        // Graceful sculpted clay fallback tree if external GLB cannot be fetched
-        buildFallbackClayTree(
-          this.treeGroup,
-          this.createClay,
-          this.patchTreeMaterial,
-          this.canopy,
-          TREE_H,
-        );
-        this.colorState.amtTarget = 0;
-        this.treeHasMap = false;
-        this.addTreeProxy(6, 6);
-        this.markTreeReady();
-      },
-    );
-  }
-
-  private markTreeReady(): void {
+  private markGiftReady(): void {
     this.callbacks.onProgress?.(100);
     this.callbacks.onReady?.();
-    this.treeShownAt = this.clock.elapsedTime;
+    this.giftShownAt = this.clock.getElapsed();
     this.buildGarden(true);
   }
 
@@ -838,93 +558,13 @@ export class SakuraEngine {
     blocks.receiveShadow = true;
     blocks.frustumCulled = false;
 
-    // Evergreen sprigs and berries fold away before the three finder squares rise.
-    const finders: Array<[number, number]> = [
-      [3, 3],
-      [3, N - 4],
-      [N - 4, 3],
-    ];
-    const bladeGeo = new THREE.ConeGeometry(0.042, 1, 5, 1, false);
-    bladeGeo.translate(0, 0.5, 0);
-    const flowerGeo = new THREE.IcosahedronGeometry(0.045, 1);
-    const BLADES = q ? 120 : 0;
-    const FLOWERS = q ? 18 : 0;
-    const tufts = new THREE.InstancedMesh(bladeGeo, this.bladeMat, finders.length * BLADES);
-    const flowers = new THREE.InstancedMesh(
-      flowerGeo,
-      this.flowerMat,
-      finders.length * FLOWERS,
-    );
-    tufts.castShadow = !this.isSoftwareGl;
-    flowers.castShadow = !this.isSoftwareGl;
-    tufts.frustumCulled = false;
-    flowers.frustumCulled = false;
-
-    const tuftInfo: TuftEntry[] = [];
-    const flowerInfo: FlowerEntry[] = [];
-    const tuftR = tile * 3.1;
-    for (const [fr, fc] of finders) {
-      const [cx, cz] = toPos(fr + QUIET, fc + QUIET);
-      for (let b = 0; b < BLADES; b++) {
-        const a = rand(0, Math.PI * 2);
-        const rr = Math.sqrt(Math.random()) * tuftR;
-        const x = cx + Math.cos(a) * rr;
-        const z = cz + Math.sin(a) * rr;
-        const lean = 0.15 + (rr / tuftR) * 0.55;
-        const h = rand(0.18, 0.4) * (1 - (rr / tuftR) * 0.4);
-        tuftInfo.push({ x, z, h, a, lean, mix: Math.random(), phase: rand(0, 6.28), cx, cz });
-      }
-      for (let f = 0; f < FLOWERS; f++) {
-        const a = rand(0, Math.PI * 2);
-        const rr = Math.sqrt(Math.random()) * tuftR * 0.8;
-        flowerInfo.push({
-          x: cx + Math.cos(a) * rr,
-          z: cz + Math.sin(a) * rr,
-          y: rand(0.18, 0.34),
-          s: rand(0.7, 1.25),
-          mix: Math.random(),
-          cx,
-          cz,
-          phase: rand(0, 6.28),
-        });
-      }
-    }
-
-    // Small flecks of snow between the tiles
-    const decalGeo = new THREE.CircleGeometry(1, 9);
-    decalGeo.rotateX(-Math.PI / 2);
-    const decalCount = q ? Math.round(G * G * 0.10) : 0;
-    const decals = new THREE.InstancedMesh(decalGeo, this.decalMat, decalCount);
-    decals.receiveShadow = true;
-    for (let k = 0; k < decalCount; k++) {
-      let x = 0;
-      let z = 0;
-      do {
-        x = rand(-half * 0.96, half * 0.96);
-        z = rand(-half * 0.96, half * 0.96);
-      } while (Math.hypot(x, z) < 0.55);
-      _quat.setFromEuler(_euler.set(rand(-0.15, 0.15), rand(0, Math.PI * 2), rand(-0.15, 0.15)));
-      const s = rand(0.035, 0.065);
-      _mat4.compose(_pos.set(x, 0.016, z), _quat, _scale.set(s, 1, s * 0.62));
-      decals.setMatrixAt(k, _mat4);
-      decals.setColorAt(k, _col.setHSL(0, 0, rand(0.86, 1)));
-    }
-    decals.instanceMatrix.needsUpdate = true;
-    if (decals.instanceColor) decals.instanceColor.needsUpdate = true;
-    decals.computeBoundingSphere();
-
-    grp.add(tiles, blocks, tufts, flowers, decals, this.qrBacking);
+    grp.add(tiles, blocks, this.qrBacking);
     Object.assign(this.garden, {
       group: grp,
       tiles,
       tileInfo,
       blocks,
       blockInfo,
-      tufts,
-      tuftInfo,
-      flowers,
-      flowerInfo,
-      decals,
       tileSize: tile,
       builtAt: performance.now() / 1000 - (this.reducedMotion ? 3 : 0),
       intro,
@@ -935,9 +575,8 @@ export class SakuraEngine {
   }
 
   private updateGarden(force = false): void {
-    const { tiles, tileInfo, blocks, blockInfo, tufts, tuftInfo, flowers, flowerInfo, decals } =
-      this.garden;
-    if (!tiles || !blocks || !tufts || !flowers || !decals) return;
+    const { tiles, tileInfo, blocks, blockInfo } = this.garden;
+    if (!tiles || !blocks) return;
 
     const now = performance.now() / 1000;
     const since = now - this.garden.builtAt;
@@ -998,138 +637,8 @@ export class SakuraEngine {
       blocks.visible = this.qrP > 0.2;
     }
 
-    const tuftScale = 1 - smooth(this.qrP / 0.35);
-    const introK = this.garden.intro ? easeOutBack(clamp01((since - 0.7) / 0.8)) : 1;
-    const ts = Math.max(0.0001, tuftScale * introK);
-    tufts.visible = tuftInfo.length > 0 && ts > 0.002;
-    flowers.visible = tufts.visible;
-
-    if (tufts.visible) {
-      const t = this.clock.elapsedTime;
-      const w = this.reducedMotion ? 0 : this.treeUniforms.uWind.value;
-      for (let i = 0; i < tuftInfo.length; i++) {
-        const b = tuftInfo[i];
-        const sway = Math.sin(t * 2.2 + b.phase) * 0.1 * w;
-        _euler.set(Math.sin(b.a) * b.lean + sway, 0, -Math.cos(b.a) * b.lean + sway * 0.6, 'XYZ');
-        _quat.setFromEuler(_euler);
-        _mat4.compose(
-          _pos.set(b.cx + (b.x - b.cx) * ts, 0, b.cz + (b.z - b.cz) * ts),
-          _quat,
-          _scale.set(ts, b.h * ts, ts),
-        );
-        tufts.setMatrixAt(i, _mat4);
-        if (this.colorState.dirty || force) {
-          _col.set('#124636').lerp(_col2.set('#73a882'), b.mix);
-          tufts.setColorAt(i, _col);
-        }
-      }
-      for (let i = 0; i < flowerInfo.length; i++) {
-        const f = flowerInfo[i];
-        const bob = this.reducedMotion ? 0 : Math.sin(t * 2 + f.phase) * 0.012 * (0.5 + w);
-        _mat4.compose(
-          _pos.set(f.cx + (f.x - f.cx) * ts, (f.y + bob) * ts, f.cz + (f.z - f.cz) * ts),
-          _quat.identity(),
-          _scale.setScalar(f.s * ts),
-        );
-        flowers.setMatrixAt(i, _mat4);
-        if (this.colorState.dirty || force) {
-          _col.set(f.mix < 0.55 ? '#c63534' : f.mix < 0.8 ? '#f0b544' : '#fffaf0');
-          flowers.setColorAt(i, _col);
-        }
-      }
-      tufts.instanceMatrix.needsUpdate = true;
-      flowers.instanceMatrix.needsUpdate = true;
-      if (tufts.instanceColor) tufts.instanceColor.needsUpdate = true;
-      if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
-    }
-
     this.qrBackingMat.opacity = smooth((this.qrP - 0.25) / 0.4);
     this.qrBacking.visible = this.qrBackingMat.opacity > 0.01;
-    this.decalMat.opacity =
-      (1 - smooth(this.qrP / 0.35)) *
-      (this.garden.intro ? clamp01((since - 0.9) / 0.8) : 1);
-    decals.visible = this.decalMat.opacity > 0.01;
-  }
-
-  private spawnPetal(burst = false): void {
-    for (let n = 0; n < this.petalCount; n++) {
-      const i = (this.petalCursor + n) % this.petalCount;
-      if (this.petalParticles[i].state !== 0) continue;
-      this.petalCursor = i + 1;
-      const pt = this.petalParticles[i];
-      const a = rand(0, Math.PI * 2);
-      const r = Math.sqrt(Math.random());
-      pt.p.set(
-        Math.cos(a) * r * this.canopy.rx,
-        this.canopy.y + rand(-1, 0.6) * this.canopy.ry,
-        Math.sin(a) * r * this.canopy.rz,
-      );
-      if (burst) {
-        _dir.set(pt.p.x, rand(0.2, 1.2), pt.p.z).normalize();
-        pt.v.copy(_dir).multiplyScalar(rand(1.2, 2.8));
-      } else {
-        pt.v.set(rand(-0.1, 0.1), rand(-0.2, 0), rand(-0.1, 0.1));
-      }
-      pt.r.set(rand(0, 6.28), rand(0, 6.28), rand(0, 6.28));
-      pt.spin.set(rand(-3, 3), rand(-2, 2), rand(-3, 3));
-      pt.s = rand(0.75, 1.25);
-      pt.phase = rand(0, 6.28);
-      pt.state = 1;
-      pt.t = 0;
-      return;
-    }
-  }
-
-  private updatePetals(dt: number, t: number): void {
-    const wind = this.treeUniforms.uWind.value;
-    const treeVisible = this.treeGroup.scale.y > 0.5 && this.treeShownAt >= 0;
-    if (!this.reducedMotion && treeVisible && this.qrTarget === 0) {
-      this.spawnAcc += dt * (this.reducedMotion ? 1 : 2.5 + wind * 11);
-      while (this.spawnAcc > 1) {
-        this.spawnAcc -= 1;
-        this.spawnPetal(false);
-      }
-    }
-    const half = PLINTH / 2;
-    for (let i = 0; i < this.petalCount; i++) {
-      const pt = this.petalParticles[i];
-      if (pt.state === 0) continue;
-      let scale = pt.s;
-      if (pt.state === 1) {
-        pt.v.y += (-0.5 - pt.v.y) * dt * 1.6;
-        pt.v.x += (wind * 1.1 - 0.15 - pt.v.x) * dt * 0.9;
-        pt.v.z += (wind * 0.35 - pt.v.z) * dt * 0.9;
-        pt.p.addScaledVector(pt.v, dt);
-        pt.p.x += Math.sin(t * 2.3 + pt.phase) * dt * 0.35;
-        pt.p.z += Math.cos(t * 1.9 + pt.phase) * dt * 0.25;
-        pt.r.x += pt.spin.x * dt;
-        pt.r.y += pt.spin.y * dt;
-        pt.r.z += pt.spin.z * dt;
-        if (pt.p.y <= 0.022 && Math.abs(pt.p.x) < half && Math.abs(pt.p.z) < half) {
-          pt.p.y = 0.022;
-          pt.state = 2;
-          pt.t = rand(3, 7);
-          pt.r.set(-Math.PI / 2 + rand(-0.2, 0.2), 0, rand(0, 6.28));
-        } else if (pt.p.y < -4) {
-          pt.state = 0;
-        }
-      } else if (pt.state === 2) {
-        pt.t -= dt;
-        if (this.qrTarget === 1) pt.t -= dt * 6;
-        scale *= clamp01(pt.t);
-        if (pt.t <= 0) pt.state = 0;
-      }
-      if (pt.state === 0) {
-        this.petals.setMatrixAt(i, _mat4.makeScale(0, 0, 0));
-      } else {
-        _quat.setFromEuler(pt.r);
-        _mat4.compose(pt.p, _quat, _scale.setScalar(Math.max(scale, 0.0001)));
-        this.petals.setMatrixAt(i, _mat4);
-      }
-    }
-    this.petals.instanceMatrix.needsUpdate = true;
-    this.petalMat.opacity = 1 - smooth((this.qrP - 0.4) / 0.4);
-    this.petals.visible = this.petalMat.opacity > 0.01;
   }
 
   public layout(): void {
@@ -1143,9 +652,9 @@ export class SakuraEngine {
     const heroRect = this.heroEl.getBoundingClientRect();
     const uiTop = uiRect.top - heroRect.top;
     const uiH = Math.max(0, h - uiTop + 10);
-    const topPad = this.greetingEl
-      ? this.greetingEl.getBoundingClientRect().bottom - heroRect.top + 10
-      : Math.min(40, h * 0.04);
+    const topPad = w / h > 1.2 ? Math.min(60, h * .065) : 68;
+    this.snow.resize(w, h, this.renderer.getPixelRatio());
+    paintForest(this.forest, w, h, topPad + (uiTop - topPad) * .59);
     const avail = Math.max(1, h - uiH - topPad);
 
     this.camera.setViewOffset(w, h, 0, (uiH - topPad) / 2, w, h);
@@ -1154,7 +663,7 @@ export class SakuraEngine {
     const t = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const k = h / avail;
     const aspect = w / h;
-    this.frame.isoR = Math.max((5.1 * k) / t, 5.0 / (t * aspect));
+    this.frame.isoR = Math.max((4.32 * k) / t, 5.43 / (t * aspect));
     this.frame.topR = Math.max((PLINTH * 0.55 * k) / t, (PLINTH * 0.58) / (t * aspect));
   }
 
@@ -1164,7 +673,7 @@ export class SakuraEngine {
     _ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(_ndc, this.camera);
     if (this.qrTarget === 1) return this.raycaster.intersectObject(this.plinthProxy, false).length ? 'plinth' : null;
-    if (!this.treeGroup.visible) return null;
+    if (!this.giftGroup.visible) return null;
     return this.raycaster.intersectObject(this.gift.group, true).length ? 'gift' : null;
   }
 
@@ -1266,7 +775,6 @@ export class SakuraEngine {
         this.yawTo = Math.round(this.yaw / (Math.PI * 2)) * Math.PI * 2;
       }
       this.yawVel = 0;
-      if (!this.reducedMotion) for (let i = 0; i < 70; i++) this.spawnPetal(true);
     }
     this.sound.arp(on);
     this.callbacks.onQrChange?.(on);
@@ -1275,34 +783,6 @@ export class SakuraEngine {
   public toggleQr(): void {
     if (this.qrTarget === 1) this.setQr(false);
     else this.openWallet(this.selectedWallet);
-  }
-
-  public setPalette(index: number, burst = true): void {
-    const safeIdx = ((index % PALETTES.length) + PALETTES.length) % PALETTES.length;
-    this.colorState.index = safeIdx;
-    this.colorState.tintTarget.set(PALETTES[safeIdx].tint);
-    this.colorState.deepTarget.set(PALETTES[safeIdx].deep);
-    // Keep original Higgsfield texture on palette 0 if loaded; recolor on all others
-    this.colorState.amtTarget = safeIdx === 0 && !this.treeHasMap ? 0 : safeIdx === 0 ? 0 : 1;
-    this.callbacks.onPaletteChange?.(safeIdx);
-    if (burst && this.qrTarget === 0) {
-      this.pulse = 1;
-      for (let n = 0; n < 24; n++) this.spawnPetal(true);
-    }
-  }
-
-  public setAutoBloom(enabled: boolean): void {
-    this.autoBloom = enabled;
-    if (enabled) {
-      this.autoBloomTimer = 0;
-      this.setPalette((this.colorState.index + 1) % PALETTES.length, true);
-      this.sound.arp(true);
-    }
-  }
-
-  public setBreeze(enabled: boolean): void {
-    this.breeze = enabled;
-
   }
 
   public toggleSound(): Promise<boolean> {
@@ -1361,10 +841,10 @@ export class SakuraEngine {
   private tick = (): void => {
     if (this.disposed || this.contextLost) return;
 
+    this.clock.update();
     const elapsed = this.clock.getDelta();
     const dt = Math.min(elapsed, 0.05);
-    const t = this.clock.elapsedTime;
-    this.treeUniforms.uTime.value = t;
+    const t = this.clock.getElapsed();
 
     // Keep the lid and QR on one timeline. Switching wallets cancels the
     // pending reveal by clearing openingAt, without a delayed callback.
@@ -1403,61 +883,33 @@ export class SakuraEngine {
     this.camera.lookAt(_camTarget);
     this.sun.position.lerpVectors(SUN_ISO, SUN_TOP, this.qrEase);
     this.groundBlob.material.opacity =
-      (this.treeShownAt >= 0 ? smooth((t - this.treeShownAt) / 1.2) : 0) *
+      (this.giftShownAt < 0 ? 0 : this.reducedMotion ? 1 : smooth((t - this.giftShownAt) / 1.2)) *
       (1 - this.qrEase * 0.85);
 
-    // Wind sway strength
-    const windTarget = this.breeze ? 1 : 0.32;
-    this.treeUniforms.uWind.value +=
-      (windTarget - this.treeUniforms.uWind.value) * (1 - Math.exp(-dt * 1.5));
-
-    // Smooth color transitions
-    const ck = this.reducedMotion ? 1 : 1 - Math.exp(-dt * 9);
-    const before =
-      this.colorState.tint.r +
-      this.colorState.tint.g +
-      this.colorState.tint.b +
-      this.colorState.deep.r +
-      this.colorState.amt;
-    this.colorState.tint.lerp(this.colorState.tintTarget, ck);
-    this.colorState.deep.lerp(this.colorState.deepTarget, ck);
-    this.colorState.amt += (this.colorState.amtTarget - this.colorState.amt) * ck;
-    const after =
-      this.colorState.tint.r +
-      this.colorState.tint.g +
-      this.colorState.tint.b +
-      this.colorState.deep.r +
-      this.colorState.amt;
-    if (Math.abs(after - before) > 1e-4) this.colorState.dirty = true;
-
-    this.treeUniforms.uAmt.value = this.colorState.amt;
-    this.petalMat.color.set('#fffaf0');
-    this.decalMat.color.set('#fffaf0');
-
-    if (this.autoBloom) {
-      this.autoBloomTimer += dt;
-      if (this.autoBloomTimer > 3.6) {
-        this.autoBloomTimer = 0;
-        this.setPalette((this.colorState.index + 1) % PALETTES.length, true);
-      }
+    const colors = this.colorState;
+    if (!colors.deep.equals(colors.deepTarget)) {
+      colors.deep.lerp(colors.deepTarget, this.reducedMotion ? 1 : 1 - Math.exp(-dt * 9));
+      if (Math.abs(colors.deep.r - colors.deepTarget.r) +
+          Math.abs(colors.deep.g - colors.deepTarget.g) +
+          Math.abs(colors.deep.b - colors.deepTarget.b) < .0001) colors.deep.copy(colors.deepTarget);
+      colors.dirty = true;
     }
 
     // Keep the original grow-in, hover and fold around the gift's base.
     this.hover += (this.hoverTarget - this.hover) * (1 - Math.exp(-dt * 8));
-    this.pulse *= Math.pow(0.02, dt);
-    if (this.treeShownAt >= 0) {
-      const grow = this.reducedMotion ? 1 : easeOutBack(clamp01((t - this.treeShownAt - 0.35) / 1.1));
+    if (this.giftShownAt >= 0) {
+      const grow = this.reducedMotion ? 1 : easeOutBack(clamp01((t - this.giftShownAt - 0.35) / 1.1));
       const fold = 1 - smooth(this.qrP / 0.5);
       const s = Math.max(
         0.0001,
-        grow * fold * (1 + this.hover * 0.015 + Math.sin(this.pulse * Math.PI) * 0.035 * this.pulse),
+        grow * fold * (1 + this.hover * 0.015),
       );
       const anticipation = Math.sin(Math.PI * clamp01(openingMs / 190));
-      this.treeGroup.scale.set(s, s * (1 - 0.045 * anticipation), s);
-      this.treeGroup.rotation.y = (1 - fold) * 1.4;
-      this.treeGroup.visible = s > 0.001;
+      this.giftGroup.scale.set(s, s * (1 - 0.045 * anticipation), s);
+      this.giftGroup.rotation.y = (1 - fold) * 1.4;
+      this.giftGroup.visible = s > 0.001;
     } else {
-      this.treeGroup.scale.setScalar(0.0001);
+      this.giftGroup.scale.setScalar(0.0001);
     }
 
     const gift = this.gift;
@@ -1478,7 +930,12 @@ export class SakuraEngine {
     }
     if (this.garden.group) this.updateGarden(false);
     this.colorState.dirty = false;
-    this.updatePetals(dt, t);
+    const sceneTime = this.reducedMotion ? 0 : t;
+    const age = this.giftShownAt < 0 ? 0 : this.reducedMotion ? 3 : t - this.giftShownAt;
+    // Skip drawing the thousand individual QR tiles under a closed snow cover.
+    const covered = this.winter.update(age, this.qrP, sceneTime);
+    if (this.garden.tiles) this.garden.tiles.visible = !covered;
+    this.snow.update(sceneTime, 1 - smooth(this.qrP / .33));
 
     this.renderer.render(this.scene, this.camera);
     this.scheduleTick();
@@ -1500,6 +957,9 @@ export class SakuraEngine {
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.sound.dispose();
+    this.clock.dispose();
+    this.winter.dispose();
+    this.forest.remove();
     if (this.gift) {
       disposeGift(this.gift);
       this.gift = null;

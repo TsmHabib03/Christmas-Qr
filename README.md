@@ -4,6 +4,8 @@ A Christmas adaptation of the original Sakura QR scene. Choose GCash, Maya, or M
 
 The [Grab3D Christmas Gift Box](https://grab3d.com/models/props/gift-box/) is licensed under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The bundled GLB retains the original body and lid pivots and uses 1024px PBR textures. Its custom vertex attribute `_GIFTREGION` masks paper in red and ribbon and bow in green. The upstream download lacks this attribute. Keep the prepared file when changing the wallet colors or logos.
 
+The [Christmas Tree](https://grab3d.com/models/nature/christmas-tree/), [Snowman](https://grab3d.com/models/props/snowman/), and [Christmas Lamp Post](https://grab3d.com/models/city/christmas-lamp-post/) are also Grab3D CC0 1.0 models bundled in `public/models`. The snow cover, decorations, and snowfall clear before the QR comes into view. Reduced motion keeps the snow still and skips the opening transition.
+
 ## Run locally
 
 Use Node.js 20.19+ or 22.12+.
@@ -17,11 +19,11 @@ For checks: `npm run lint` and `npm run build`.
 
 ## Personalize
 
-Edit `src/config/giftConfig.ts` for the greeting, sender, recipient, message, wallet names, colors, logos, QR paths, and visibility. The wallet selection buttons and scene follow the visible wallets in this file. The logo artwork in `public/assets` came from the supplied files.
+Edit `src/config/giftConfig.ts` for wallet names, colors, logos, QR paths, and visibility. The wallet selection buttons and scene follow the visible wallets in this file. The logo artwork in `public/assets` came from the supplied files.
 
 ## Add payment QR images
 
-Put your own original PNG images at:
+The default `demoQr: true` mode encodes plain sample text and cannot accept payments. Set `demoQr` to `false` in `src/config/giftConfig.ts` to display your own original PNG images from these paths.
 
 - `public/qr/gcash.png`
 - `public/qr/maya.png`

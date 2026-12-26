@@ -1,311 +1,173 @@
 @import "tailwindcss";
 
 :root {
-  --bg-1: #fffdf4;
-  --bg-2: #f5edda;
-  --bg-3: #e9d8ba;
-  --ink: #355245;
-  --rose-text: #8f3731;
+  --night: #0b2041;
+  --frost: #f0f7ff;
+  --gold: #ffdb90;
+  --edge: #b3d8ff47;
 }
 
 @layer base {
-  html,
-  body,
-  #root {
-    height: 100%;
-  }
-
+  html, body, #root { height: 100%; }
   body {
     font-family: "Nunito", ui-rounded, system-ui, -apple-system, "Segoe UI", sans-serif;
-    color: var(--ink);
-    background: var(--bg-2);
+    color: var(--frost);
+    background: var(--night);
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
     -webkit-tap-highlight-color: transparent;
   }
-
-  button,
-  input {
-    font: inherit;
-    color: inherit;
-  }
+  button, input { font: inherit; color: inherit; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+  ::selection { color: var(--night); background: var(--gold); }
 }
 
 .sakura-hero {
   position: relative;
-  width: 100%;
   height: 100vh;
-  height: 100svh;
+  height: 100dvh;
   overflow: hidden;
-  background:
-    radial-gradient(60% 45% at 50% 40%, rgba(255, 255, 255, 0.82) 0%, rgba(255, 255, 255, 0) 70%),
-    radial-gradient(130% 100% at 50% 35%, var(--bg-1) 0%, var(--bg-2) 50%, var(--bg-3) 100%);
 }
 
-/* Soft paper grain overlay */
-.sakura-hero::after {
-  content: "";
+.sakura-canvas-mount, .sakura-canvas-mount canvas {
   position: absolute;
   inset: 0;
-  pointer-events: none;
-  opacity: 0.035;
-  mix-blend-mode: multiply;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .5  0 0 0 0 .35  0 0 0 0 .35  0 0 0 .9 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-}
-
-.sakura-canvas-mount {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.sakura-canvas-mount canvas {
-  display: block;
   width: 100%;
   height: 100%;
   touch-action: none;
   cursor: grab;
-  outline: none;
 }
 
-.sakura-canvas-mount canvas.is-pointer {
-  cursor: pointer;
+.winter-forest {
+  pointer-events: none;
+  filter: blur(clamp(2px, .45vw, 7px));
+  transform: scale(1.025);
 }
 
-.sakura-canvas-mount canvas.is-grabbing {
-  cursor: grabbing;
-}
+.sakura-canvas-mount canvas.is-pointer { cursor: pointer; }
+.sakura-canvas-mount canvas.is-grabbing { cursor: grabbing; }
+.sakura-canvas-mount canvas:focus-visible { outline-offset: -4px; }
 
-.sakura-canvas-mount canvas:focus-visible {
-  box-shadow: inset 0 0 0 3px rgba(200, 112, 124, 0.45);
-}
-
-/* Loader */
 .sakura-loader {
   position: absolute;
-  left: 50%;
-  top: 42%;
-  transform: translate(-50%, -50%);
+  inset: 0;
+  padding-bottom: 15vh;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 14px;
-  color: var(--rose-text);
+  background: var(--night);
   font-weight: 600;
   font-size: 15px;
-  letter-spacing: 0.01em;
-  transition: opacity 0.7s ease, transform 0.7s ease;
+  transition: opacity .45s ease;
   z-index: 3;
   pointer-events: none;
 }
 
-.sakura-loader.is-done {
-  opacity: 0;
-  transform: translate(-50%, -46%);
-}
-
+.sakura-loader svg { color: var(--gold); }
+.sakura-loader.is-done { opacity: 0; }
 .sakura-loader-bar {
   width: 140px;
   height: 4px;
   border-radius: 4px;
-  background: rgba(200, 112, 124, 0.15);
+  background: var(--edge);
   overflow: hidden;
 }
 
 .sakura-loader-bar > i {
   display: block;
   height: 100%;
-  background: #b89556;
-  border-radius: 4px;
-  transition: width 0.25s ease;
+  background: var(--gold);
+  transition: width .25s ease;
 }
 
-.gift-greeting {
-  position: absolute;
-  z-index: 2;
-  top: max(24px, env(safe-area-inset-top));
-  left: 18px;
-  right: 18px;
-  text-align: center;
-  pointer-events: none;
-  color: #284d3d;
-}
-
-.gift-greeting p {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  color: #845b27;
-  margin: 0 0 6px;
-}
-
-.gift-greeting h1 {
-  font-family: Georgia, serif;
-  font-size: clamp(31px, 4vw, 52px);
-  font-weight: 500;
-  letter-spacing: -0.025em;
-  line-height: 1.1;
-  margin: 0;
-}
-
-.gift-greeting span {
-  display: block;
-  margin-top: 5px;
-  font-family: Georgia, serif;
-  font-style: italic;
-  font-size: clamp(15px, 1.5vw, 19px);
-  color: #9d3c32;
-}
-
-.gift-greeting small {
-  display: block;
-  max-width: 470px;
-  margin: 9px auto 0;
-  font-size: 11px;
-  line-height: 1.4;
-  color: #596b5b;
-}
-
-/* Bottom UI dock (solid translucent RGBA — no backdrop-filter over WebGL) */
 .sakura-ui {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: max(28px, calc(env(safe-area-inset-bottom) + 18px));
+  bottom: max(24px, calc(env(safe-area-inset-bottom) + 12px));
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 0 16px;
-  z-index: 4;
+  padding: 0 14px;
+  gap: 12px;
   pointer-events: none;
 }
 
-.sakura-ui > * {
-  pointer-events: auto;
-}
+.sakura-ui button { pointer-events: auto; }
 
-.sakura-ui :focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 3px;
-}
-
-.sakura-ui button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.sakura-hint, .sakura-hint > span, .wallet-option, .gift-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .sakura-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
   min-height: 44px;
-  padding: 0 20px 0 18px;
-  margin-bottom: 20px;
-  border-radius: 999px;
-  background: rgba(253, 247, 232, 0.93);
-  border: 1px solid #e6d5b3;
-  color: #855f34;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.005em;
-  animation: sakura-breathe 3.6s ease-in-out infinite;
-  user-select: none;
-  cursor: pointer;
-  transition: background 0.2s ease, border-color 0.2s ease;
+  padding: 0 13px;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 16px;
+  text-shadow: 0 2px 6px #061a39;
+  transition: background .2s, color .2s;
 }
-
-.sakura-hint:enabled:hover {
-  background: #fffaf0;
-  border-color: #caaa75;
-}
-
-.sakura-hint > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .sakura-hint > span,
-  .gift-greeting span {
-    animation: reveal-label 260ms ease-out;
-  }
-}
-
-@keyframes reveal-label {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.sakura-hint svg {
-  width: 20px;
-  height: 20px;
-  flex: none;
-  color: #a03e35;
-}
-
-@keyframes sakura-breathe {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-2px);
-  }
-}
+.sakura-hint > span { gap: 10px; }
+.sakura-hint svg { width: 21px; height: 21px; color: var(--gold); }
 
 .wallet-row {
   display: flex;
-  gap: 8px;
-  width: 100%;
-  max-width: 510px;
-  margin-bottom: 12px;
+  padding: 5px;
+  gap: 3px;
+  width: min(100%, 464px);
+  border-radius: 36px;
+  background: #091e40df;
+  border: 1px solid var(--edge);
+  pointer-events: auto;
 }
 
 .wallet-option {
   flex: 1;
   min-width: 0;
-  min-height: 54px;
-  border: 1px solid #e5d7bf;
-  border-radius: 999px;
-  background: rgba(255, 252, 244, 0.95);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  cursor: pointer;
-  color: #42564a;
+  min-height: 48px;
+  border-radius: 28px;
+  gap: 9px;
   font-weight: 700;
-  font-size: 13px;
-  transition: transform 0.2s, border-color 0.2s, background-color 0.2s;
+  font-size: 14px;
+  transition: color .2s, background-color .2s;
 }
 
 .wallet-option img {
-  width: 28px;
-  height: 28px;
+  width: 27px;
+  height: 27px;
   border-radius: 50%;
   object-fit: cover;
   background: white;
 }
 
-@media (hover: hover) {
-  .wallet-option:enabled:hover {
-    transform: translateY(-2px);
-    border-color: #bb8c48;
-  }
+.wallet-option[aria-pressed="true"] {
+  background: var(--frost);
+  color: var(--night);
 }
 
-.wallet-option[aria-pressed="true"] {
-  border: 2px solid #a47a3b;
-  background: #fff;
+.demo-note {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .025em;
+  color: #d2e6ff;
+  text-shadow: 0 1px 4px var(--night);
 }
 
 .gift-meta {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-right: 12px;
+  position: absolute;
+  top: max(18px, env(safe-area-inset-top));
+  right: max(18px, env(safe-area-inset-right));
+  gap: 2px;
+  padding-right: 16px;
+  background: #0b2144aa;
+  border-radius: 28px;
+  border: 1px solid var(--edge);
 }
 
 .sound-toggle {
@@ -314,195 +176,91 @@
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.sound-toggle:enabled:hover {
-  background: #fffaf0;
+  transition: background .2s;
 }
 
 .gift-meta input {
-  width: 100px;
+  width: 78px;
   height: 44px;
-  accent-color: #9c4236;
-  cursor: pointer;
+  appearance: none;
+  background: transparent;
 }
 
-/* Toast notification */
+.gift-meta input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--gold) var(--volume), #abcfff69 var(--volume));
+}
+
+.gift-meta input::-webkit-slider-thumb {
+  appearance: none;
+  margin-top: -5px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--gold);
+}
+
+.gift-meta input::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--gold) var(--volume), #abcfff69 var(--volume));
+}
+
+.gift-meta input::-moz-range-thumb {
+  border: 0;
+  background: var(--gold);
+}
+
+@media (hover: hover) {
+  .wallet-option[aria-pressed="false"]:enabled:hover,
+  .sound-toggle:enabled:hover { background: #91c1ff30; }
+  .sakura-hint:enabled:hover { color: var(--gold); background: #071e4144; }
+  .wallet-option[aria-pressed="true"]:enabled:hover { background: #fff4db; }
+}
+button:enabled:active { opacity: .8; }
+
 .sakura-toast {
   position: absolute;
-  left: 50%;
-  top: 28px;
-  transform: translate(-50%, -16px);
+  top: max(74px, calc(env(safe-area-inset-top) + 56px));
+  right: max(18px, env(safe-area-inset-right));
+  transform: translateY(-8px);
   padding: 11px 22px;
-  border-radius: 999px;
-  background: #fffaf0;
-  border: 1px solid #e6d6b9;
-  color: #714b31;
-  font-weight: 600;
+  border-radius: 12px;
+  background: var(--frost);
+  color: var(--night);
+  font-weight: 700;
   font-size: 14px;
   z-index: 6;
-  box-shadow: 0 10px 26px rgba(185, 95, 108, 0.16);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.26s ease, transform 0.26s ease;
+  transition: opacity .26s ease, transform .26s ease;
   white-space: nowrap;
 }
+.sakura-toast.is-on { opacity: 1; transform: translateY(0); }
 
-.sakura-toast.is-on {
-  opacity: 1;
-  transform: translate(-50%, 0);
+@media (max-width: 480px) {
+  .sakura-ui { gap: 9px; padding-inline: 10px; }
+  .wallet-row { gap: 0; padding: 4px; }
+  .wallet-option { gap: 5px; font-size: clamp(11px, 3.25vw, 14px); min-height: 46px; }
+  .wallet-option img { width: 22px; height: 22px; }
+  .gift-meta input { width: 58px; }
+  .sakura-hint { font-size: 15px; }
 }
-
-@media (max-width: 640px) {
-  .gift-greeting {
-    top: max(16px, env(safe-area-inset-top));
-  }
-
-  .gift-greeting p {
-    font-size: 9px;
-  }
-
-  .gift-greeting h1 {
-    font-size: 32px;
-  }
-
-  .gift-greeting small {
-    font-size: 11px;
-    max-width: 320px;
-    margin-top: 5px;
-  }
-
-  .sakura-ui {
-    bottom: max(12px, calc(env(safe-area-inset-bottom) + 8px));
-  }
-
-  .sakura-hint {
-    font-size: 14px;
-    margin-bottom: 12px;
-    padding: 0 16px 0 14px;
-  }
-
-  .sakura-hint svg {
-    width: 18px;
-    height: 18px;
-  }
-
-  .wallet-row {
-    gap: 5px;
-    margin-bottom: 6px;
-  }
-
-  .wallet-option {
-    min-height: 48px;
-    gap: 4px;
-    font-size: 12px;
-  }
-
-  .wallet-option img {
-    width: 23px;
-    height: 23px;
-  }
-}
-
-@media (max-width: 360px) {
-  .wallet-option img {
-    width: 20px;
-    height: 20px;
-  }
-
-  .wallet-option {
-    font-size: 11px;
-  }
-}
-
 @media (max-height: 650px) {
-  .gift-greeting small {
-    display: none;
-  }
-
-  .gift-greeting h1 {
-    font-size: 30px;
-  }
-
-  .sakura-hint {
-    margin-bottom: 8px;
-  }
-
-  .wallet-row {
-    margin-bottom: 4px;
-  }
-
-  .sakura-ui {
-    bottom: max(8px, env(safe-area-inset-bottom));
-  }
+  .sakura-ui { bottom: max(8px, env(safe-area-inset-bottom)); gap: 3px; }
+  .wallet-option { min-height: 44px; }
+  .gift-meta { top: 8px; right: max(8px, env(safe-area-inset-right)); }
 }
-
-/* Keep all controls reachable on short landscape screens. */
 @media (max-height: 500px) and (min-width: 510px) {
-  .gift-greeting {
-    top: max(6px, env(safe-area-inset-top));
-  }
-
-  .gift-greeting p {
-    display: none;
-  }
-
-  .gift-greeting h1 {
-    font-size: 25px;
-  }
-
-  .gift-greeting span {
-    margin-top: 0;
-  }
-
-  .sakura-ui {
-    flex-flow: row wrap;
-    justify-content: center;
-    align-items: center;
-    gap: 4px 10px;
-    padding-inline: max(10px, env(safe-area-inset-left), env(safe-area-inset-right));
-  }
-
-  .sakura-hint {
-    margin: 0 20%;
-    font-size: 13px;
-  }
-
-  .wallet-row {
-    width: min(64%, 400px);
-    margin: 0;
-    gap: 4px;
-  }
-
-  .wallet-option {
-    min-height: 44px;
-    font-size: 11px;
-    gap: 4px;
-  }
-
-  .wallet-option img {
-    width: 20px;
-    height: 20px;
-  }
-
-  .gift-meta input {
-    width: 72px;
-  }
+  .sakura-ui { padding-inline: max(8px, env(safe-area-inset-left), env(safe-area-inset-right)); }
+  .wallet-row { max-width: 354px; padding: 2px; }
+  .wallet-option { font-size: 12px; gap: 5px; }
+  .wallet-option img { width: 21px; height: 21px; }
+  .sakura-hint { font-size: 14px; }
+  .demo-note { font-size: 12px; }
+  .gift-meta input { width: 56px; }
 }
-
 @media (prefers-reduced-motion: reduce) {
-  .sakura-hint,
-  .sakura-loader,
-  .sakura-loader-bar > i,
-  .sakura-toast,
-  .wallet-option {
-    transition: none;
-    animation: none;
-  }
-
-  .wallet-option:enabled:hover {
-    transform: none;
-  }
+  .sakura-hero * { transition: none; }
 }
