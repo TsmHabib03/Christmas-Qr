@@ -1,5 +1,3 @@
-import * as THREE from 'three';
-
 // A still, defocused forest behind the rotating miniature. Repaint only on resize.
 export function paintForest(canvas: HTMLCanvasElement, w: number, h: number, horizon: number) {
   const ctx = canvas.getContext('2d');
@@ -75,68 +73,5 @@ export function paintForest(canvas: HTMLCanvasElement, w: number, h: number, hor
     ctx.fillStyle = light;
     ctx.globalAlpha = .35 + random() * .64;
     ctx.fillRect(x - r*4, y - r*4, r*8, r*8);
-  }
-}
-
-// Screen-space snowfall keeps gravity vertical during drags. Depth controls
-// speed, focus and opacity. Distant flakes sit behind the opaque diorama.
-export class Snowfall {
-  private readonly uniforms = {
-    time: { value: 0 }, fade: { value: 1 },
-    viewport: { value: new THREE.Vector2() }, pixelRatio: { value: 1 },
-  };
-  readonly points: THREE.Points;
-
-  constructor() {
-    const geometry = new THREE.BufferGeometry();
-    const seeds = new Float32Array(1600 * 3);
-    for (let i = 0; i < seeds.length; i++) seeds[i] = Math.random();
-    geometry.setAttribute('position', new THREE.BufferAttribute(seeds, 3));
-    const material = new THREE.ShaderMaterial({
-      uniforms: this.uniforms, transparent: true, depthWrite: false,
-      vertexShader: `
-        uniform float time, pixelRatio;
-        uniform vec2 viewport;
-        varying float depth, brightness;
-        void main() {
-          depth = pow(position.z, 2.0);
-          float phase = position.x * 130.0;
-          float speed = 18.0 + 73.0 * depth + 11.0 * sin(phase);
-          vec2 span = viewport + 40.0;
-          vec2 p = position.xy * span;
-          p.y -= speed * time;
-          p.x += (8.0 + 17.0 * depth) * sin(time * 0.72 + phase)
-               + speed * (time * 0.15 + 0.5 * sin(time * 0.37));
-          p = mod(p, span) - 20.0;
-          float nearBlur = smoothstep(.84, 1.0, depth);
-          gl_Position = vec4(2.0 * p / viewport - 1.0, depth < .7 ? .9999 : 0., 1.);
-          gl_PointSize = pixelRatio * (1.7 + 4.6 * depth + 14.0 * nearBlur);
-          brightness = (.45 + .4 * depth + .13 * sin(time + phase)) * (1.0 - .67 * nearBlur);
-        }`,
-      fragmentShader: `
-        uniform float fade;
-        varying float depth, brightness;
-        void main(){
-          float r = length(gl_PointCoord - .5) * 2.0;
-          float core = mix(.48, .0, smoothstep(.65, .92, depth));
-          float alpha = 1.0 - smoothstep(core, 1., r);
-          gl_FragColor = vec4(.94, .98, 1., alpha * brightness * fade);
-        }`,
-    });
-    this.points = new THREE.Points(geometry, material);
-    this.points.frustumCulled = false;
-    this.points.renderOrder = 8;
-  }
-
-  resize(w: number, h: number, pixelRatio: number) {
-    this.uniforms.viewport.value.set(w, h);
-    this.uniforms.pixelRatio.value = pixelRatio;
-    this.points.geometry.setDrawRange(0, Math.min(1600, Math.ceil(w * h / 1220)));
-  }
-
-  update(time: number, fade: number) {
-    this.uniforms.time.value = time;
-    this.uniforms.fade.value = fade;
-    this.points.visible = fade > .001;
   }
 }

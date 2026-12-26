@@ -1,4 +1,4 @@
-﻿/** Plays only the beginning of an audio file supplied by the site owner. */
+/** Plays only the beginning of an audio file supplied by the site owner. */
 export class SakuraSound {
   private context: AudioContext | null = null;
   private gain: GainNode | null = null;
@@ -42,9 +42,6 @@ export class SakuraSound {
     this.volume = Math.max(0, Math.min(1, value));
     if (this.gain) this.gain.gain.value = this.volume;
   }
-  // Existing scene calls remain harmless without the old synthesized melody.
-  arp(_up = true): void {}
-  wind(_level: number): void {}
   private stop(): void {
     if (this.source) { this.source.stop(); this.source.disconnect(); this.source = null; }
     if (this.gain) this.gain.disconnect();

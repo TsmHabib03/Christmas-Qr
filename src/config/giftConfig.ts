@@ -16,6 +16,8 @@ export const giftConfig = {
   subtitle: 'A little pamasko for you',
   sender: 'Someone who cares',
   recipient: '',
+  qrRecipient: 'JAUDIAN HABIB D.',
+  qrPhone: '09245491736',
   message: 'Wishing you a season filled with love and little moments of joy.',
   wallets: [
     { id: 'gcash', name: 'GCash', giftName: 'GCash gift', color: '#0876ec', ribbon: '#f3f7ff', logoPath: '/assets/gcash-icon.jpg', qrPath: '/qr/gcash.png', visible: true },

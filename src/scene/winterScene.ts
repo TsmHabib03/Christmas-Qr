@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { ISO_YAW, PLINTH, clamp01, easeOutBack, smooth } from './palettes';
+import { ISO_YAW, PLINTH } from './palettes';
 
 const props = [
   { name: 'christmas-tree', x: 2.39, z: -2.39, height: 3.28, angle: .32, footprint: 2.5 },
@@ -38,7 +38,7 @@ function lightOrnaments(material: THREE.MeshStandardMaterial) {
 export class WinterScene {
   readonly group = new THREE.Group();
   private readonly map = radialMap();
-  private readonly models: THREE.Group[] = [];
+  readonly loaded: Promise<void[]>;
   private readonly lamp = new THREE.PointLight(0xffae4c, 0, 6, 1.6);
   private readonly star = new THREE.PointLight(0xffbe58, 0, 4, 1.5);
   private readonly cap = new THREE.Group();
@@ -46,7 +46,8 @@ export class WinterScene {
   private disposed = false;
 
   constructor() {
-    this.group.visible = false;
+    this.lamp.intensity = 16;
+    this.star.intensity = 2.2;
     this.group.add(this.cap);
     const snow = new THREE.MeshStandardMaterial({ color: 0xe7f5ff, roughness: .93 });
     const cap = new THREE.Mesh(new RoundedBoxGeometry(PLINTH + .13, .32, PLINTH + .13, 4, .155), snow);
@@ -72,14 +73,14 @@ export class WinterScene {
     this.cap.add(banks);
     this.addLights();
     this.contact(this.cap, 5.5, .58).position.set(.34, .115, .34);
-    for (const prop of props) {
+    this.loaded = Promise.all(props.map(prop => {
       const anchor = new THREE.Group();
       anchor.position.set(prop.x, .11, prop.z);
       anchor.rotation.y = -ISO_YAW + prop.angle;
       this.group.add(anchor);
-      this.models.push(anchor);
-      void this.loadProp(anchor, prop);
-    }
+
+      return this.loadProp(anchor, prop);
+    }));
   }
 
   private addLights() {
@@ -155,22 +156,6 @@ export class WinterScene {
     } catch (error) {
       console.warn('Could not load Christmas decoration', prop.name, error);
     }
-  }
-
-  update(age: number, qr: number, time: number) {
-    const fold = 1 - smooth(qr / .33);
-    const cover = smooth((age - .58) / .5) * (1 - smooth((qr - .2) / .13));
-    this.group.visible = cover > .001;
-    this.cap.scale.y = Math.max(.001, cover);
-    this.cap.position.y = (cover - 1) * .24;
-    for (let i = 0; i < this.models.length; i++) {
-      const grow = easeOutBack(clamp01((age - .85 - i * .09) / .65));
-      this.models[i].scale.setScalar(Math.max(.0001, grow * fold));
-      this.models[i].visible = grow * fold > .001;
-    }
-    this.lamp.intensity = this.models[1].scale.y ** 2 * (16 + .5 * Math.sin(time * 2.4));
-    this.star.intensity = this.models[0].scale.y ** 2 * 2.2;
-    return cover === 1;
   }
 
   dispose() {
