@@ -45,4 +45,8 @@ The first gift tap or the music button starts the clip. Web Audio loops the firs
 
 ## Deployment
 
-For Cloudflare Pages, connect a GitHub repository, use `npm run build` as the build command, and use `dist` as the output directory. Rebuild and redeploy whenever a QR or audio file changes. No backend or environment variables are needed for the gift experience.
+Use npm and commit `package-lock.json` with dependency changes. Keep a single lockfile so Cloudflare detects npm. To reproduce a fresh build locally, run `npm ci` and then `npm run build`.
+
+For Cloudflare Workers, connect the repository root on `main`. Set the build command to `npm run build` and the deploy command to `npx wrangler deploy`. The Worker name should match `christmas-qr` in `wrangler.jsonc`. Wrangler serves the static files in `dist`. Run `npx wrangler deploy --dry-run` after building to validate the configuration locally.
+
+For Cloudflare Pages, use `npm run build` as the build command and `dist` as the output directory. Rebuild and redeploy whenever a QR or audio file changes. No backend or environment variables are needed for the gift experience.
